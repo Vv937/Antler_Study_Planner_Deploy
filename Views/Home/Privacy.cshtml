@@ -1,6 +1,15 @@
 ﻿@{
     ViewData["Title"] = "Privacy Policy";
 }
-<h1>@ViewData["Title"]</h1>
-
-<p>Use this page to detail your site's privacy policy.</p>
+<main class="page-content privacy-notice">
+    <p class="section-kicker">ANTLER ACCOUNT PRIVACY</p>
+    <h1>@ViewData["Title"]</h1>
+    <p>Antler stores the account email and display name you provide, along with your assessments, writing documents, planning settings, and calendar events. These records are scoped to your signed-in account.</p>
+    <h2>AI Study Assistant</h2>
+    <p>The assistant runs in your browser. Antler sends the signed-in account's assessment and calendar context to that browser endpoint for the assistant; the application does not send it to a paid server-side AI API.</p>
+    <h2>Storage and retention</h2>
+    <p>Records remain in the configured application database until you delete individual supported records or the operator removes them. There is no automatic account deletion, data export, or retention schedule in this version. Back up the database before changing hosting or storage.</p>
+    <h2>Legacy records</h2>
+    <p>Records created before account registration remain unassigned and hidden from all accounts until an operator performs an explicit, reviewed ownership import.</p>
+    <p>This notice describes the current implementation and is not a claim of GDPR compliance. Add an accountable privacy contact, retention schedule, and account deletion/export process before public release.</p>
+</main>

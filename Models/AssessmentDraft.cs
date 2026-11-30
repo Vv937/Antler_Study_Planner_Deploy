@@ -4,6 +4,7 @@ namespace WebApplication1.Models;
 public sealed class AssessmentDraft
 {
     public int AssessmentId { get; set; }
+    public string? OwnerId { get; set; }
     public string Content { get; set; } = "";
     public int Revision { get; set; }
     public int WritingSpeedWordsPerHour { get; set; } = 300;

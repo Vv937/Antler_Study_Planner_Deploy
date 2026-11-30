@@ -1,0 +1,32 @@
+{
+  "name": "ai_study",
+  "version": "1.0.0",
+  "description": "",
+  "private": true,
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "build": "vite build",
+    "build:ai": "vite build",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Vv937/Antler-Study-Planner-.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Vv937/Antler-Study-Planner-/issues"
+  },
+  "homepage": "https://github.com/Vv937/Antler-Study-Planner-#readme",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
+  },
+  "devDependencies": {
+    "vite": "7.2.2"
+  }
+}

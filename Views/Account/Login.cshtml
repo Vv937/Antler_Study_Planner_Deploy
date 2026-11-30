@@ -1,0 +1,65 @@
+@model LoginInputModel
+@{
+    Layout = "~/Views/Shared/_AuthLayout.cshtml";
+    ViewData["Title"] = "Sign in";
+    var googleEnabled = ViewData["GoogleEnabled"] as bool? == true;
+    var returnUrl = ViewData["ReturnUrl"] as string ?? "/";
+}
+
+<main class="auth-page">
+    <section class="auth-card" aria-labelledby="authTitle">
+        <a class="auth-brand" href="/" aria-label="Antler home">
+            <span class="brand-mark"><i class="bi bi-journal-bookmark-fill" aria-hidden="true"></i></span>
+            <span class="brand-copy"><strong>Antler</strong><small>Your academic copilot</small></span>
+        </a>
+        <div class="auth-heading">
+            <p class="section-kicker">WELCOME BACK</p>
+            <h1 id="authTitle">Sign in to your workspace</h1>
+            <p>Pick up where you left off with your personal study plan.</p>
+        </div>
+
+        @if (ViewData["ExternalError"] is string externalError)
+        {
+            <div class="auth-notice" role="alert">@externalError</div>
+        }
+
+        <form asp-action="Login" method="post" class="auth-form">
+            <input type="hidden" name="returnUrl" value="@returnUrl" />
+            <div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
+            <div class="auth-field">
+                <label asp-for="Email"></label>
+                <input asp-for="Email" class="auth-input" autocomplete="username" inputmode="email" autofocus />
+                <span asp-validation-for="Email" class="field-validation"></span>
+            </div>
+            <div class="auth-field">
+                <label asp-for="Password"></label>
+                <input asp-for="Password" class="auth-input" autocomplete="current-password" />
+                <span asp-validation-for="Password" class="field-validation"></span>
+            </div>
+            <label class="auth-checkbox"><input asp-for="RememberMe" /> <span>Keep me signed in</span></label>
+            <button class="button button-primary auth-submit" type="submit">Sign in</button>
+        </form>
+
+        <div class="auth-divider"><span>or</span></div>
+        @if (googleEnabled)
+        {
+            <form asp-action="ExternalLogin" method="post">
+                <input type="hidden" name="provider" value="Google" />
+                <input type="hidden" name="returnUrl" value="@returnUrl" />
+                <button class="button button-secondary auth-google" type="submit">
+                    <i class="bi bi-google" aria-hidden="true"></i>Continue with Google
+                </button>
+            </form>
+        }
+        else
+        {
+            <button class="button button-secondary auth-google" type="button" disabled title="Configure Google OAuth to enable this option">
+                <i class="bi bi-google" aria-hidden="true"></i>Continue with Google
+            </button>
+            <p class="auth-muted">Google sign-in is not configured yet.</p>
+        }
+
+        <p class="auth-switch">New to Antler? <a asp-action="Register" asp-route-returnUrl="@returnUrl">Create an account</a></p>
+    </section>
+    <p class="auth-footer">Your account is private. Your study records are scoped to your sign-in.</p>
+</main>

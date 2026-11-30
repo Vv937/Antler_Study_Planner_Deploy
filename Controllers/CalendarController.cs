@@ -1,11 +1,14 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using WebApplication1.Data;
 using WebApplication1.Models;
+using WebApplication1.Security;
 
 namespace WebApplication1.Controllers;
 
+[Authorize]
 public sealed class CalendarController(StudyflowDbContext db, ILogger<CalendarController> logger) : Controller
 {
     [HttpGet("/Calendar")]
@@ -14,8 +17,11 @@ public sealed class CalendarController(StudyflowDbContext db, ILogger<CalendarCo
     [HttpGet("/Calendar/Events")]
     public async Task<IActionResult> Events(CancellationToken cancellationToken)
     {
-        var assessments = await db.Assessments.AsNoTracking().ToListAsync(cancellationToken);
-        var events = await db.CalendarEvents.AsNoTracking().OrderBy(item => item.StartAt)
+        var userId = User.GetRequiredUserId();
+        var assessments = await db.Assessments.AsNoTracking()
+            .Where(item => item.OwnerId == userId).ToListAsync(cancellationToken);
+        var events = await db.CalendarEvents.AsNoTracking().Where(item => item.OwnerId == userId)
+            .OrderBy(item => item.StartAt)
             .ToListAsync(cancellationToken);
 
         return Ok(new
@@ -52,11 +58,14 @@ public sealed class CalendarController(StudyflowDbContext db, ILogger<CalendarCo
     [HttpGet("/Calendar/Search")]
     public async Task<IActionResult> Search([FromQuery] string? q, CancellationToken cancellationToken)
     {
+        var userId = User.GetRequiredUserId();
         var query = q?.Trim();
         if (string.IsNullOrEmpty(query)) return Ok(Array.Empty<object>());
 
-        var assessments = await db.Assessments.AsNoTracking().ToListAsync(cancellationToken);
-        var events = await db.CalendarEvents.AsNoTracking().ToListAsync(cancellationToken);
+        var assessments = await db.Assessments.AsNoTracking()
+            .Where(item => item.OwnerId == userId).ToListAsync(cancellationToken);
+        var events = await db.CalendarEvents.AsNoTracking()
+            .Where(item => item.OwnerId == userId).ToListAsync(cancellationToken);
         var results = new List<object>();
 
         foreach (var item in assessments)
@@ -130,6 +139,7 @@ public sealed class CalendarController(StudyflowDbContext db, ILogger<CalendarCo
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> SaveEvent([FromBody] CalendarEventRequest? request, CancellationToken cancellationToken)
     {
+        var userId = User.GetRequiredUserId();
         if (request is null) return BadRequest(new { message = "Event details are required." });
         if (!TryValidateModel(request))
             return BadRequest(new { message = "Check the event title, category, and field lengths." });
@@ -146,18 +156,20 @@ public sealed class CalendarController(StudyflowDbContext db, ILogger<CalendarCo
         CalendarEvent calendarEvent;
         if (request.Id is int id)
         {
-            var existingEvent = await db.CalendarEvents.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+            var existingEvent = await db.CalendarEvents.SingleOrDefaultAsync(
+                item => item.Id == id && item.OwnerId == userId, cancellationToken);
             if (existingEvent is null) return NotFound(new { message = "This calendar event no longer exists." });
             calendarEvent = existingEvent;
         }
         else
         {
-            calendarEvent = new CalendarEvent();
+            calendarEvent = new CalendarEvent { OwnerId = userId };
             db.CalendarEvents.Add(calendarEvent);
         }
 
         if (request.AssessmentId is int assessmentId
-            && !await db.Assessments.AnyAsync(item => item.Id == assessmentId, cancellationToken))
+            && !await db.Assessments.AnyAsync(
+                item => item.Id == assessmentId && item.OwnerId == userId, cancellationToken))
             return BadRequest(new { message = "The selected assessment no longer exists." });
 
         calendarEvent.Title = request.Title.Trim();
@@ -178,7 +190,9 @@ public sealed class CalendarController(StudyflowDbContext db, ILogger<CalendarCo
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeleteEvent(int id, CancellationToken cancellationToken)
     {
-        var calendarEvent = await db.CalendarEvents.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        var userId = User.GetRequiredUserId();
+        var calendarEvent = await db.CalendarEvents.SingleOrDefaultAsync(
+            item => item.Id == id && item.OwnerId == userId, cancellationToken);
         if (calendarEvent is null) return NotFound(new { message = "This calendar event no longer exists." });
 
         db.CalendarEvents.Remove(calendarEvent);

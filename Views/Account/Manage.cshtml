@@ -1,0 +1,73 @@
+@model AccountManagementViewModel
+@{
+    Layout = "~/Views/Shared/_AuthLayout.cshtml";
+    ViewData["Title"] = "Account";
+}
+
+<main class="auth-page">
+    <section class="auth-card account-card" aria-labelledby="authTitle">
+        <a class="auth-brand" asp-controller="Home" asp-action="Index" aria-label="Antler dashboard">
+            <span class="brand-mark"><i class="bi bi-journal-bookmark-fill" aria-hidden="true"></i></span>
+            <span class="brand-copy"><strong>Antler</strong><small>Your academic copilot</small></span>
+        </a>
+        <div class="auth-heading">
+            <p class="section-kicker">ACCOUNT SETTINGS</p>
+            <h1 id="authTitle">Manage your account</h1>
+            <p>Review your sign-in and profile details.</p>
+        </div>
+        @if (Model.StatusMessage is not null)
+        {
+            <div class="auth-success" role="status">@Model.StatusMessage</div>
+        }
+        <form asp-action="UpdateProfile" method="post" class="auth-form">
+            <div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
+            <div class="auth-field">
+                <label>Email</label>
+                <input class="auth-input" value="@Model.Email" readonly />
+            </div>
+            <div class="auth-field">
+                <label asp-for="Profile.DisplayName"></label>
+                <input asp-for="Profile.DisplayName" class="auth-input" autocomplete="name" />
+                <span asp-validation-for="Profile.DisplayName" class="field-validation"></span>
+            </div>
+            <button class="button button-primary auth-submit" type="submit">Save profile</button>
+        </form>
+
+        <div class="auth-divider"><span>password</span></div>
+        <form asp-action="ChangePassword" method="post" class="auth-form">
+            @if (Model.HasPassword)
+            {
+                <div class="auth-field">
+                    <label asp-for="Password.CurrentPassword"></label>
+                    <input asp-for="Password.CurrentPassword" class="auth-input" autocomplete="current-password" required />
+                    <span asp-validation-for="Password.CurrentPassword" class="field-validation"></span>
+                </div>
+            }
+            else
+            {
+                <p class="auth-muted">Your account currently signs in with an external provider. You can set a local password here.</p>
+            }
+            <div class="auth-field">
+                <label asp-for="Password.NewPassword"></label>
+                <input asp-for="Password.NewPassword" class="auth-input" autocomplete="new-password" />
+                <span asp-validation-for="Password.NewPassword" class="field-validation"></span>
+            </div>
+            <div class="auth-field">
+                <label asp-for="Password.ConfirmPassword"></label>
+                <input asp-for="Password.ConfirmPassword" class="auth-input" autocomplete="new-password" />
+                <span asp-validation-for="Password.ConfirmPassword" class="field-validation"></span>
+            </div>
+            <button class="button button-secondary auth-submit" type="submit">Update password</button>
+        </form>
+
+        @if (Model.ExternalProviders.Count > 0)
+        {
+            <p class="auth-muted">Connected sign-in: @string.Join(", ", Model.ExternalProviders)</p>
+        }
+        <div class="auth-notice">Account deletion and data export are not available in this version. Back up your records before changing hosting or storage.</div>
+        <form asp-action="Logout" method="post" class="auth-logout">
+            <button class="button button-secondary auth-submit" type="submit">Sign out</button>
+        </form>
+    </section>
+    <p class="auth-footer"><a asp-controller="Home" asp-action="Index">Return to your workspace</a></p>
+</main>

@@ -3,8 +3,22 @@ App_Data/*.db
 App_Data/*.db-shm
 App_Data/*.db-wal
 
+# Frontend dependencies and build caches
+node_modules/
+.vite/
+.cache/
+*.cache
+
 # Generated .NET build output
 bin/
 obj/
 TestResults/
 .vs/
+.keys/
+.env
+.env.*
+!.env.example
+**/appsettings.*.local.json
+
+# Generated AI build files
+wwwroot/ai/

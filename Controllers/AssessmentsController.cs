@@ -1,121 +1,129 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using System.Globalization;
 using WebApplication1.Data;
 using WebApplication1.Models;
+using WebApplication1.Security;
 
 namespace WebApplication1.Controllers;
 
+[Authorize]
 public sealed class AssessmentsController(StudyflowDbContext db, ILogger<AssessmentsController> logger) : Controller
 {
+    [HttpGet("/Assessments/AiContext")]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> AiContext([FromQuery] string? localDate, CancellationToken cancellationToken)
+    {
+        var userId = User.GetRequiredUserId();
+        var today = DateOnly.TryParseExact(localDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var browserDate)
+            ? browserDate
+            : DateOnly.FromDateTime(DateTime.Now);
+        var assessments = await db.Assessments
+            .AsNoTracking()
+            .Where(item => item.OwnerId == userId)
+            .OrderBy(item => item.Deadline)
+            .ToListAsync(cancellationToken);
+        var calendarEvents = await db.CalendarEvents
+            .AsNoTracking()
+            .Where(item => item.OwnerId == userId)
+            .OrderBy(item => item.StartAt)
+            .ToListAsync(cancellationToken);
+        var assessmentsById = assessments.ToDictionary(item => item.Id);
+
+        return Ok(new
+        {
+            currentDate = today.ToString("yyyy-MM-dd"),
+            assessments = assessments.Select(item =>
+            {
+                var remainingWords = Math.Max(0, item.TargetWordCount - item.CurrentWordCount);
+                var completion = item.TargetWordCount > 0
+                    ? (int)Math.Round(Math.Clamp((double)item.CurrentWordCount / item.TargetWordCount * 100, 0, 100))
+                    : 0;
+                var daysRemaining = item.Deadline.DayNumber - today.DayNumber;
+                return new
+                {
+                    id = item.Id,
+                    title = item.Title,
+                    moduleName = item.ModuleName,
+                    deadline = item.Deadline.ToString("yyyy-MM-dd"),
+                    priority = item.Priority,
+                    status = item.Status,
+                    targetWords = item.TargetWordCount,
+                    currentWords = item.CurrentWordCount,
+                    remainingWords,
+                    completionPercentage = completion,
+                    daysRemaining,
+                    overdue = item.Status != "Completed" && daysRemaining < 0
+                };
+            }),
+            events = calendarEvents.Select(item =>
+            {
+                assessmentsById.TryGetValue(item.AssessmentId ?? 0, out var relatedAssessment);
+                return new
+                {
+                    id = item.Id,
+                    title = item.Title,
+                    description = item.Description,
+                    category = item.Category,
+                    startAt = item.StartAt.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture),
+                    endAt = item.EndAt.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture),
+                    startDate = item.StartAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    endDate = item.EndAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    isAllDay = item.IsAllDay,
+                    moduleName = item.ModuleName,
+                    assessmentId = item.AssessmentId,
+                    relatedAssessment = relatedAssessment is null ? null : new
+                    {
+                        id = relatedAssessment.Id,
+                        title = relatedAssessment.Title,
+                        moduleName = relatedAssessment.ModuleName,
+                        deadline = relatedAssessment.Deadline.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                    }
+                };
+            })
+        });
+    }
+
     [HttpGet]
     public async Task<IActionResult> Create()
     {
+        var userId = User.GetRequiredUserId();
         return View("~/Views/Home/Index.cshtml", new DashboardViewModel
         {
-            Assessments = await db.Assessments.AsNoTracking().OrderBy(item => item.Deadline).ToListAsync(),
+            Assessments = await db.Assessments.AsNoTracking().Where(item => item.OwnerId == userId)
+                .OrderBy(item => item.Deadline).ToListAsync(),
             ShowAssessmentForm = true
         });
     }
 
     [HttpGet("/Assessments/Workspace/{id:int}")]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
-    public async Task<IActionResult> Workspace(int id)
+    public async Task<IActionResult> Workspace(int id, CancellationToken cancellationToken)
     {
-        var assessment = await db.Assessments.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id);
-        if (assessment is null)
-            return NotFound("Assessment not found. It may have been deleted. Return to the dashboard and choose another assessment.");
-
-        var draft = await db.AssessmentDrafts.AsNoTracking().SingleOrDefaultAsync(item => item.AssessmentId == id);
-        return View("~/Views/Assessments/Workspace.cshtml", new WritingWorkspaceViewModel
-        {
-            Assessment = assessment,
-            DraftContent = draft?.Content ?? "",
-            Revision = draft?.Revision ?? 0,
-            WritingSpeedWordsPerHour = draft?.WritingSpeedWordsPerHour ?? 300,
-            ProofreadingPercent = draft?.ProofreadingPercent ?? 15,
-            AvailableHoursPerDay = draft?.AvailableHoursPerDay ?? 2,
-            UpdatedAt = draft?.UpdatedAt
-        });
-    }
-
-    [HttpPost("/Assessments/SaveDraft/{id:int}")]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> SaveDraft(int id, [FromBody] DraftSaveRequest? request, CancellationToken cancellationToken)
-    {
-        if (request is null || request.Content is null)
-            return BadRequest(new { message = "Draft content is required." });
-        if (request.Content.Length > 2_000_000)
-            return BadRequest(new { message = "Drafts must be smaller than 2 MB." });
-        if (request.Revision < 0 || request.WritingSpeedWordsPerHour is < 1 or > 10_000
-            || request.ProofreadingPercent is < 0 or > 100 || request.AvailableHoursPerDay is < 1 or > 24)
-            return BadRequest(new { message = "Check the writing speed, proofreading allowance, and available hours." });
-
-        var assessment = await db.Assessments.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (assessment is null) return NotFound(new { message = "This assessment no longer exists." });
-
-        var draft = await db.AssessmentDrafts.SingleOrDefaultAsync(item => item.AssessmentId == id, cancellationToken);
-        if (draft is null)
-        {
-            if (request.Revision != 0)
-                return Conflict(new { message = "This draft has changed. Reload the workspace before saving again." });
-
-            draft = new AssessmentDraft { AssessmentId = id, Revision = 1 };
-            db.AssessmentDrafts.Add(draft);
-        }
-        else if (draft.Revision != request.Revision)
-        {
-            return Conflict(new { message = "This draft was changed in another session. Reload the workspace before saving again to avoid overwriting it." });
-        }
-        else
-        {
-            draft.Revision++;
-        }
-
-        draft.Content = request.Content;
-        draft.WritingSpeedWordsPerHour = request.WritingSpeedWordsPerHour;
-        draft.ProofreadingPercent = request.ProofreadingPercent;
-        draft.AvailableHoursPerDay = request.AvailableHoursPerDay;
-        draft.UpdatedAt = DateTimeOffset.UtcNow;
-        assessment.CurrentWordCount = WritingTextMetrics.CountWords(request.Content);
-
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return Conflict(new { message = "This draft was changed in another session. Reload the workspace before saving again to avoid overwriting it." });
-        }
-        catch (DbUpdateException exception)
-        {
-            logger.LogError(exception, "Could not save writing draft for assessment {AssessmentId}", id);
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                new { message = "The draft could not be saved to the database. Your text remains in the editor; please retry." });
-        }
-
-        logger.LogInformation("Saved writing draft for assessment {AssessmentId} at revision {Revision}", id, draft.Revision);
-        return Ok(new
-        {
-            revision = draft.Revision,
-            wordCount = assessment.CurrentWordCount,
-            updatedAt = draft.UpdatedAt.ToLocalTime().ToString("g")
-        });
+        var userId = User.GetRequiredUserId();
+        if (!await db.Assessments.AnyAsync(item => item.Id == id && item.OwnerId == userId, cancellationToken))
+            return NotFound();
+        return Redirect($"/Documents?assessmentId={id}");
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Save([Bind(Prefix = "AssessmentForm")] AssessmentFormModel form)
     {
+        var userId = User.GetRequiredUserId();
         Assessment? assessment = null;
         if (form.Id is int id)
         {
-            assessment = await db.Assessments.FindAsync(id);
+            assessment = await db.Assessments.SingleOrDefaultAsync(item => item.Id == id && item.OwnerId == userId);
             if (assessment is null) return NotFound();
         }
 
         if (!ModelState.IsValid)
         {
-            var assessments = await db.Assessments.AsNoTracking().OrderBy(item => item.Deadline).ToListAsync();
+            var assessments = await db.Assessments.AsNoTracking().Where(item => item.OwnerId == userId)
+                .OrderBy(item => item.Deadline).ToListAsync();
             return View("~/Views/Home/Index.cshtml", new DashboardViewModel
             {
                 Assessments = assessments,
@@ -124,35 +132,24 @@ public sealed class AssessmentsController(StudyflowDbContext db, ILogger<Assessm
             });
         }
 
-        assessment ??= new Assessment();
+        var isNewAssessment = assessment is null;
+        assessment ??= new Assessment { OwnerId = userId };
+        var previousTitle = assessment.Title;
         assessment.Title = form.Title.Trim();
         assessment.ModuleName = form.ModuleName.Trim();
         assessment.Deadline = form.Deadline!.Value;
         assessment.TargetWordCount = form.TargetWordCount;
-        assessment.CurrentWordCount = form.CurrentWordCount;
         assessment.Priority = form.Priority;
         assessment.Status = form.Status;
 
-        var savedDraft = form.Id is int assessmentId
-            ? await db.AssessmentDrafts.SingleOrDefaultAsync(item => item.AssessmentId == assessmentId)
-            : null;
-        if (savedDraft is not null)
+        if (isNewAssessment) db.Assessments.Add(assessment);
+        else
         {
-            assessment.CurrentWordCount = WritingTextMetrics.CountWords(savedDraft.Content);
-            if (assessment.CurrentWordCount > assessment.TargetWordCount)
-            {
-                ModelState.AddModelError("AssessmentForm.TargetWordCount", "The target cannot be lower than the word count in the saved draft.");
-                var assessments = await db.Assessments.AsNoTracking().OrderBy(item => item.Deadline).ToListAsync();
-                return View("~/Views/Home/Index.cshtml", new DashboardViewModel
-                {
-                    Assessments = assessments,
-                    AssessmentForm = form,
-                    ShowAssessmentForm = true
-                });
-            }
+            var linkedDocument = await db.StudyDocuments.SingleOrDefaultAsync(
+                item => item.AssessmentId == assessment.Id && item.OwnerId == userId);
+            if (linkedDocument is not null && linkedDocument.Title == previousTitle)
+                linkedDocument.Title = assessment.Title;
         }
-
-        if (assessment.Id == 0) db.Assessments.Add(assessment);
         await db.SaveChangesAsync();
         TempData["AssessmentMessage"] = form.Id.HasValue ? "Assessment updated." : "Assessment created.";
         logger.LogInformation("Assessment {AssessmentId} saved", assessment.Id);
@@ -163,7 +160,8 @@ public sealed class AssessmentsController(StudyflowDbContext db, ILogger<Assessm
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(int id)
     {
-        var assessment = await db.Assessments.FindAsync(id);
+        var userId = User.GetRequiredUserId();
+        var assessment = await db.Assessments.SingleOrDefaultAsync(item => item.Id == id && item.OwnerId == userId);
         if (assessment is null) return NotFound();
 
         db.Assessments.Remove(assessment);

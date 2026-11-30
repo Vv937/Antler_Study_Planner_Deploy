@@ -5,6 +5,7 @@ namespace WebApplication1.Models;
 public sealed class Assessment
 {
     public int Id { get; set; }
+    public string? OwnerId { get; set; }
 
     [Required, StringLength(120, MinimumLength = 2)]
     public string Title { get; set; } = "";
@@ -15,7 +16,7 @@ public sealed class Assessment
     [Required]
     public DateOnly Deadline { get; set; }
 
-    [Range(1, 1_000_000)]
+    [Range(0, 1_000_000)]
     public int TargetWordCount { get; set; }
 
     [Range(0, 1_000_000)]

@@ -1,4 +1,7 @@
+import { calculateProgress, calculateWritingEstimate, daysUntilDeadline, formatHours } from "./writing-workspace.js";
+
 const storageKey = "studyflow.documents.v1";
+const recoveryKey = "studyflow.document-recovery.v1";
 const fontFamilies = [
   "Arial", "DM Sans", "Georgia", "Times New Roman",
   "Verdana", "Tahoma", "Trebuchet MS", "Courier New"
@@ -49,15 +52,12 @@ function isDocument(value) {
 function readDocumentState() {
   try {
     const stored = localStorage.getItem(storageKey);
-    if (!stored) {
-      const firstDocument = createDocument();
-      return { state: { version: 1, activeId: firstDocument.id, documents: [firstDocument] }, error: "" };
-    }
+    if (!stored) return { state: { version: 1, activeId: "", documents: [] }, error: "" };
 
     const parsed = JSON.parse(stored);
     if (parsed?.version !== 1 || !Array.isArray(parsed.documents)
       || !parsed.documents.every(isDocument)) {
-      return { state: { version: 1, activeId: "", documents: [] }, error: "Saved documents could not be read. Create a document to start a new local library." };
+      return { state: { version: 1, activeId: "", documents: [] }, error: "Older browser documents could not be read. Existing database documents are still available." };
     }
 
     const documents = parsed.documents.map(document => ({
@@ -147,14 +147,21 @@ function initDocumentWorkspace() {
   const titleInput = document.querySelector("#documentTitle");
   const documentPicker = document.querySelector("#documentPicker");
   const saveStatus = document.querySelector("#documentSaveStatus");
+  const retrySaveButton = document.querySelector("#retryDocumentSaveButton");
   const menuButton = document.querySelector("#documentMoreButton");
   const moreMenu = document.querySelector("#documentMoreMenu");
   const announcement = document.querySelector("#documentAnnouncement");
-  const loaded = readDocumentState();
-  let state = loaded.state;
+  const token = document.querySelector('#documentSecurity input[name="__RequestVerificationToken"]')?.value;
+  let state = { version: 2, activeId: null, documents: [] };
   let savedSelection = null;
   let saveTimer = 0;
-  let currentStatus = loaded.error ? "error" : "saved";
+  let currentStatus = "saved";
+  let savePromise = null;
+  const settingsInputs = {
+    writingSpeedWordsPerHour: document.querySelector("#writingSpeed"),
+    proofreadingPercent: document.querySelector("#proofreadingPercent"),
+    availableHoursPerDay: document.querySelector("#availableHoursPerDay")
+  };
 
   function currentDocument() {
     return state.documents.find(document => document.id === state.activeId) ?? null;
@@ -164,29 +171,111 @@ function initDocumentWorkspace() {
     saveStatus.textContent = message;
     saveStatus.dataset.state = status;
     currentStatus = status;
+    retrySaveButton.hidden = status !== "error";
   }
 
-  function persistDocument() {
+  async function sendJson(url, method = "GET", body = null) {
+    const response = await fetch(url, {
+      method,
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(method !== "GET" && token ? { RequestVerificationToken: token } : {})
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store"
+    });
+    const result = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok) throw new Error(result?.message || `Request failed with status ${response.status}.`);
+    return result;
+  }
+
+  function snapshot(item) {
+    return JSON.stringify({
+      title: item.title,
+      content: item.content,
+      writingSpeedWordsPerHour: item.writingSpeedWordsPerHour,
+      proofreadingPercent: item.proofreadingPercent,
+      availableHoursPerDay: item.availableHoursPerDay
+    });
+  }
+
+  function preserveRecovery(item) {
+    try {
+      localStorage.setItem(recoveryKey, JSON.stringify({
+        documentId: item.id,
+        title: item.title,
+        content: item.content,
+        updatedAt: new Date().toISOString()
+      }));
+    } catch {
+      // Recovery storage is optional; the database save status remains authoritative.
+    }
+  }
+
+  async function persistDocument() {
     const activeDocument = currentDocument();
     if (!activeDocument) return false;
     activeDocument.title = titleInput.value.trim().slice(0, 120) || "Untitled document";
     activeDocument.content = sanitizeHtml(editor.innerHTML);
-    activeDocument.updatedAt = new Date().toISOString();
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
-      setStatus("Saved", "saved");
+    const itemId = activeDocument.id;
+    const currentSnapshot = snapshot(activeDocument);
+    if (activeDocument.savedSnapshot === currentSnapshot) {
+      if (currentStatus !== "error") setStatus("All changes saved", "saved");
       return true;
-    } catch {
-      setStatus("Could not save — browser storage is unavailable", "error");
+    }
+    if (savePromise) {
+      await savePromise;
+      if (currentDocument()?.id === itemId && snapshot(activeDocument) !== activeDocument.savedSnapshot)
+        return persistDocument();
+      return activeDocument.savedSnapshot === currentSnapshot;
+    }
+    if (!token) {
+      preserveRecovery(activeDocument);
+      setStatus("Save failed: security token is missing. Reload and retry.", "error");
       return false;
     }
+
+    const payload = {
+      title: activeDocument.title,
+      content: activeDocument.content,
+      revision: activeDocument.revision,
+      writingSpeedWordsPerHour: activeDocument.writingSpeedWordsPerHour,
+      proofreadingPercent: activeDocument.proofreadingPercent,
+      availableHoursPerDay: activeDocument.availableHoursPerDay
+    };
+    setStatus("Saving…", "saving");
+    savePromise = (async () => {
+      try {
+        const result = await sendJson(`/Documents/Library/${itemId}`, "PUT", payload);
+        activeDocument.revision = result.revision;
+        activeDocument.wordCount = result.wordCount;
+        activeDocument.updatedAt = result.updatedAt;
+        activeDocument.savedSnapshot = currentSnapshot;
+        try { localStorage.removeItem(recoveryKey); } catch { }
+        if (currentDocument()?.id === itemId) setStatus("All changes saved", "saved");
+        return true;
+      } catch (error) {
+        preserveRecovery(activeDocument);
+        activeDocument.saveError = error.message;
+        if (currentDocument()?.id === itemId) setStatus(`Save failed: ${error.message}`, "error");
+        return false;
+      }
+    })();
+    const succeeded = await savePromise;
+    savePromise = null;
+    if (!succeeded) return false;
+    if (snapshot(activeDocument) !== activeDocument.savedSnapshot)
+      return currentDocument()?.id === itemId ? persistDocument() : false;
+    return true;
   }
 
   function updatePicker() {
     documentPicker.replaceChildren();
     for (const item of state.documents) {
       const option = document.createElement("option");
-      option.value = item.id;
+      option.value = String(item.id);
       option.textContent = item.title || "Untitled document";
       option.selected = item.id === state.activeId;
       documentPicker.append(option);
@@ -201,37 +290,161 @@ function initDocumentWorkspace() {
     document.querySelector("#documentCharacterCountNoSpaces").textContent = metrics.charactersWithoutSpaces.toLocaleString();
     document.querySelector("#documentParagraphCount").textContent = metrics.paragraphs.toLocaleString();
     document.querySelector("#documentReadingTime").textContent = `${metrics.readingMinutes} min`;
+    updatePlanning(metrics);
+  }
+
+  function updatePlanning(metrics) {
+    const activeDocument = currentDocument();
+    const assessment = activeDocument?.assessment;
+    const panel = document.querySelector("#documentPlanningPanel");
+    const statusbar = document.querySelector("#statusbarAssessmentProgress");
+    panel.hidden = !assessment;
+    document.querySelector(".document-body").classList.toggle("has-planning", Boolean(assessment));
+    statusbar.hidden = !assessment;
+    if (!assessment) return;
+
+    const target = Number(assessment.targetWords);
+    const hasTarget = Number.isFinite(target) && target > 0;
+    const progress = calculateProgress(metrics.words, hasTarget ? target : 0);
+    const percent = hasTarget ? `${progress.percent}%` : "—";
+    document.querySelector("#documentAssessmentName").textContent = assessment.title;
+    document.querySelector("#documentModule").textContent = assessment.moduleName;
+    document.querySelector("#documentDeadline").textContent = assessment.deadline || "—";
+    const days = assessment.deadline ? daysUntilDeadline(assessment.deadline) : null;
+    document.querySelector("#documentDaysRemaining").textContent = days === null
+      ? "—"
+      : days < 0 ? `${Math.abs(days)} overdue` : days === 0 ? "Due today" : `${days} day${days === 1 ? "" : "s"}`;
+    document.querySelector("#documentTargetWords").textContent = hasTarget ? target.toLocaleString() : "Not set";
+    document.querySelector("#documentCurrentWords").textContent = metrics.words.toLocaleString();
+    document.querySelector("#documentRemainingWords").textContent = hasTarget ? progress.remainingWords.toLocaleString() : "—";
+    document.querySelector("#documentProgressPercent").textContent = percent;
+    document.querySelector("#documentProgressBar").style.width = `${hasTarget ? progress.percent : 0}%`;
+    document.querySelector("#statusbarProgressPercent").textContent = percent;
+    const progressBar = document.querySelector(".planning-progress");
+    progressBar.setAttribute("aria-valuenow", String(hasTarget ? progress.percent : 0));
+
+    const estimate = calculateWritingEstimate({
+      remainingWords: hasTarget ? progress.remainingWords : 0,
+      writingSpeedWordsPerHour: settingsInputs.writingSpeedWordsPerHour.value,
+      proofreadingPercent: settingsInputs.proofreadingPercent.value,
+      availableHoursPerDay: settingsInputs.availableHoursPerDay.value,
+      daysUntilDeadline: days === null ? null : days < 0 ? days : days + 1
+    });
+    const validation = document.querySelector("#estimateValidation");
+    const warning = document.querySelector("#deadlineWarning");
+    warning.dataset.state = "neutral";
+    if (!hasTarget) {
+      validation.textContent = "";
+      document.querySelector("#estimatedWritingTime").textContent = "—";
+      document.querySelector("#estimatedProofreadingTime").textContent = "—";
+      document.querySelector("#estimatedTotalTime").textContent = "—";
+      warning.textContent = "Set a target word count in assessment details to estimate remaining work.";
+    } else if (!estimate.valid) {
+      validation.textContent = estimate.message;
+      document.querySelector("#estimatedWritingTime").textContent = "—";
+      document.querySelector("#estimatedProofreadingTime").textContent = "—";
+      document.querySelector("#estimatedTotalTime").textContent = "—";
+      warning.textContent = "";
+    } else {
+      validation.textContent = "";
+      document.querySelector("#estimatedWritingTime").textContent = formatHours(estimate.writingHours);
+      document.querySelector("#estimatedProofreadingTime").textContent = formatHours(estimate.proofreadingHours);
+      document.querySelector("#estimatedTotalTime").textContent = formatHours(estimate.totalHours);
+      warning.textContent = estimate.overdue
+        ? "This assessment deadline has passed."
+        : estimate.fitsBeforeDeadline === null
+          ? "Add a deadline to compare this estimate with available time."
+          : estimate.fitsBeforeDeadline
+            ? "The estimate may fit before the deadline; actual writing time can vary."
+            : `This estimate may not fit: about ${formatHours(estimate.totalHours)} needed, with ${formatHours(estimate.availableHours)} available.`;
+      if (estimate.overdue) warning.dataset.state = "overdue";
+      else if (estimate.fitsBeforeDeadline === false) warning.dataset.state = "warning";
+    }
   }
 
   function loadActiveDocument() {
-    let activeDocument = currentDocument();
-    if (!activeDocument) {
-      activeDocument = createDocument();
-      state.documents.push(activeDocument);
-      state.activeId = activeDocument.id;
-    }
+    const activeDocument = currentDocument();
+    if (!activeDocument) return false;
     titleInput.value = activeDocument.title;
     editor.innerHTML = sanitizeHtml(activeDocument.content);
+    settingsInputs.writingSpeedWordsPerHour.value = activeDocument.writingSpeedWordsPerHour ?? 300;
+    settingsInputs.proofreadingPercent.value = activeDocument.proofreadingPercent ?? 15;
+    settingsInputs.availableHoursPerDay.value = activeDocument.availableHoursPerDay ?? 2;
+    moreMenu.querySelector('[data-document-action="delete"]').hidden = activeDocument.assessmentId !== null;
+    activeDocument.savedSnapshot ??= snapshot(activeDocument);
     updatePicker();
     updateMetrics();
+    setStatus("All changes saved", "saved");
+    return true;
   }
 
   function markDirty() {
     window.clearTimeout(saveTimer);
-    setStatus("Saving…", "saving");
     const activeDocument = currentDocument();
     if (activeDocument) {
       activeDocument.title = titleInput.value.trim().slice(0, 120) || "Untitled document";
-      activeDocument.content = editor.innerHTML;
+      activeDocument.content = sanitizeHtml(editor.innerHTML);
+      activeDocument.writingSpeedWordsPerHour = Number(settingsInputs.writingSpeedWordsPerHour.value);
+      activeDocument.proofreadingPercent = Number(settingsInputs.proofreadingPercent.value);
+      activeDocument.availableHoursPerDay = Number(settingsInputs.availableHoursPerDay.value);
       updatePicker();
+      preserveRecovery(activeDocument);
     }
     updateMetrics();
-    saveTimer = window.setTimeout(persistDocument, 450);
+    setStatus("Unsaved changes", "pending");
+    saveTimer = window.setTimeout(() => { void persistDocument(); }, 650);
   }
 
-  function saveBeforeSwitch() {
+  async function saveBeforeSwitch() {
     window.clearTimeout(saveTimer);
-    persistDocument();
+    return await persistDocument();
+  }
+
+  async function loadLibrary() {
+    const legacy = readDocumentState();
+    const initiallyLoaded = await sendJson(root.dataset.libraryUrl);
+    const existingClientIds = new Set(initiallyLoaded.map(item => item.clientId).filter(Boolean));
+    for (const oldDocument of legacy.state.documents) {
+      const clientId = `legacy:${oldDocument.id}`;
+      if (existingClientIds.has(clientId)) continue;
+      await sendJson(root.dataset.libraryUrl, "POST", {
+        clientId,
+        title: oldDocument.title,
+        content: sanitizeHtml(oldDocument.content)
+      });
+    }
+    const documents = await sendJson(root.dataset.libraryUrl);
+    state.documents = documents.map(item => ({ ...item, savedSnapshot: snapshot(item) }));
+    const defaultId = Number(root.dataset.defaultDocumentId);
+    const legacyActiveId = legacy.state.activeId
+      ? state.documents.find(item => item.clientId === `legacy:${legacy.state.activeId}`)?.id
+      : null;
+    state.activeId = state.documents.some(item => item.id === defaultId)
+      ? defaultId
+      : legacyActiveId ?? state.documents[0]?.id ?? null;
+
+    const assessmentId = Number(root.dataset.assessmentId);
+    if (Number.isInteger(assessmentId) && assessmentId > 0
+      && !state.documents.some(item => item.id === defaultId)) {
+      const created = await sendJson(root.dataset.libraryUrl, "POST", {
+        assessmentId,
+        title: "Untitled document",
+        content: "<p><br></p>"
+      });
+      const refreshed = await sendJson(root.dataset.libraryUrl);
+      state.documents = refreshed.map(item => ({ ...item, savedSnapshot: snapshot(item) }));
+      state.activeId = created.id;
+    } else if (state.activeId === null) {
+      const created = await sendJson(root.dataset.libraryUrl, "POST", {
+        title: "Untitled document",
+        content: "<p><br></p>"
+      });
+      const refreshed = await sendJson(root.dataset.libraryUrl);
+      state.documents = refreshed.map(item => ({ ...item, savedSnapshot: snapshot(item) }));
+      state.activeId = created.id;
+    }
+    loadActiveDocument();
+    if (legacy.error) setStatus(legacy.error, "error");
   }
 
   function saveSelection() {
@@ -456,26 +669,51 @@ function initDocumentWorkspace() {
     announcement.textContent = `Downloaded ${link.download}.`;
   }
 
-  function createNewDocument() {
-    saveBeforeSwitch();
-    const newDocument = createDocument();
-    state.documents.unshift(newDocument);
-    state.activeId = newDocument.id;
-    loadActiveDocument();
-    titleInput.focus();
-    titleInput.select();
-    persistDocument();
+  async function createNewDocument() {
+    if (!await saveBeforeSwitch()) return;
+    try {
+      const created = await sendJson(root.dataset.libraryUrl, "POST", {
+        title: "Untitled document",
+        content: "<p><br></p>"
+      });
+      const documents = await sendJson(root.dataset.libraryUrl);
+      state.documents = documents.map(item => ({ ...item, savedSnapshot: snapshot(item) }));
+      state.activeId = created.id;
+      loadActiveDocument();
+      titleInput.focus();
+      titleInput.select();
+    } catch (error) {
+      setStatus(`Could not create document: ${error.message}`, "error");
+    }
   }
 
-  function deleteActiveDocument() {
+  async function deleteActiveDocument() {
     const activeDocument = currentDocument();
     if (!activeDocument) return;
+    if (activeDocument.assessmentId !== null) {
+      setStatus("Assessment documents are retained with their assessment.", "error");
+      return;
+    }
     if (!window.confirm(`Delete “${activeDocument.title}”? This cannot be undone.`)) return;
-    state.documents = state.documents.filter(document => document.id !== activeDocument.id);
-    if (!state.documents.length) state.documents.push(createDocument());
-    state.activeId = state.documents[0].id;
-    loadActiveDocument();
-    persistDocument();
+    window.clearTimeout(saveTimer);
+    try {
+      await sendJson(`/Documents/Library/${activeDocument.id}`, "DELETE");
+      state.documents = state.documents.filter(item => item.id !== activeDocument.id);
+      if (!state.documents.length) {
+        const created = await sendJson(root.dataset.libraryUrl, "POST", {
+          title: "Untitled document",
+          content: "<p><br></p>"
+        });
+        const documents = await sendJson(root.dataset.libraryUrl);
+        state.documents = documents.map(item => ({ ...item, savedSnapshot: snapshot(item) }));
+        state.activeId = created.id;
+      } else {
+        state.activeId = state.documents[0].id;
+      }
+      loadActiveDocument();
+    } catch (error) {
+      setStatus(`Could not delete document: ${error.message}`, "error");
+    }
   }
 
   document.addEventListener("selectionchange", saveSelection);
@@ -515,18 +753,38 @@ function initDocumentWorkspace() {
     }
   });
 
-  documentPicker.addEventListener("change", () => {
-    saveBeforeSwitch();
-    state.activeId = documentPicker.value;
+  documentPicker.addEventListener("change", async () => {
+    if (!await saveBeforeSwitch()) {
+      documentPicker.value = String(state.activeId);
+      return;
+    }
+    state.activeId = Number(documentPicker.value);
     savedSelection = null;
     loadActiveDocument();
   });
   document.querySelector("#newDocumentButton").addEventListener("click", createNewDocument);
-  document.querySelector("#saveDocumentButton").addEventListener("click", () => {
+  document.querySelector("#saveDocumentButton").addEventListener("click", async () => {
     window.clearTimeout(saveTimer);
-    if (persistDocument()) announcement.textContent = "Document saved on this device.";
+    if (await persistDocument()) announcement.textContent = "All document changes are saved in the database.";
   });
-  document.querySelector("#downloadDocumentButton").addEventListener("click", () => downloadDocument("html"));
+  retrySaveButton.addEventListener("click", () => {
+    window.clearTimeout(saveTimer);
+    void persistDocument();
+  });
+  document.querySelector("#downloadDocumentButton").addEventListener("click", async () => {
+    if (await saveBeforeSwitch()) downloadDocument("html");
+  });
+  Object.values(settingsInputs).forEach(input => input.addEventListener("input", markDirty));
+  const planningPanel = document.querySelector("#documentPlanningPanel");
+  const planningToggle = document.querySelector("#togglePlanningPanel");
+  const collapsePlanning = document.querySelector("#collapsePlanningPanel");
+  function setPlanningCollapsed(collapsed) {
+    planningPanel.classList.toggle("is-collapsed", collapsed);
+    planningToggle.setAttribute("aria-expanded", String(!collapsed));
+    collapsePlanning.setAttribute("aria-expanded", String(!collapsed));
+  }
+  planningToggle.addEventListener("click", () => setPlanningCollapsed(!planningPanel.classList.contains("is-collapsed")));
+  collapsePlanning.addEventListener("click", () => setPlanningCollapsed(!planningPanel.classList.contains("is-collapsed")));
 
   document.querySelectorAll(".toolbar-button[data-command]").forEach(button => {
     button.addEventListener("mousedown", event => event.preventDefault());
@@ -565,33 +823,39 @@ function initDocumentWorkspace() {
   moreMenu.addEventListener("click", event => {
     const action = event.target.closest("[data-document-action]")?.dataset.documentAction;
     closeMoreMenu();
-    if (action === "download-text") downloadDocument("text");
-    if (action === "delete") deleteActiveDocument();
+    if (action === "download-text") void saveBeforeSwitch().then(saved => { if (saved) downloadDocument("text"); });
+    if (action === "delete") void deleteActiveDocument();
   });
   document.addEventListener("click", event => {
     if (!event.target.closest(".document-menu-wrap")) closeMoreMenu();
   });
 
-  document.addEventListener("keydown", event => {
+  document.addEventListener("keydown", async event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       window.clearTimeout(saveTimer);
-      if (persistDocument()) announcement.textContent = "Document saved on this device.";
+      if (await persistDocument()) announcement.textContent = "All document changes are saved in the database.";
     }
   });
-  window.addEventListener("pagehide", () => {
+  document.querySelector(".document-back").addEventListener("click", async event => {
+    if (currentStatus === "saved") return;
+    event.preventDefault();
     window.clearTimeout(saveTimer);
-    persistDocument();
+    if (await saveBeforeSwitch()) {
+      window.location.assign("/");
+    } else if (window.confirm("The latest changes could not be saved. Leave anyway? Your work is still in this editor and browser recovery storage when available.")) {
+      window.location.assign("/");
+    }
   });
-
-  if (loaded.error) setStatus(loaded.error, "error");
-  else setStatus("Saved on this device", "saved");
-  if (!state.documents.length) {
-    state.documents.push(createDocument());
-    state.activeId = state.documents[0].id;
-  }
-  loadActiveDocument();
-  if (!loaded.error) persistDocument();
+  window.addEventListener("beforeunload", event => {
+    if (currentStatus === "pending" || currentStatus === "saving" || currentStatus === "error") {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+  void loadLibrary().catch(error => {
+    setStatus(`Could not load documents: ${error.message}`, "error");
+  });
 }
 
 function escapeHtml(value) {

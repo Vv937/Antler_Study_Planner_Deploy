@@ -1,29 +1,35 @@
+  @model DocumentWorkspaceViewModel
 @{
     ViewData["Title"] = "Document Workspace";
 }
 
-<div class="document-workspace" id="documentWorkspace">
+<div class="document-workspace" id="documentWorkspace"
+     data-assessment-id="@(Model.AssessmentId?.ToString() ?? "")"
+     data-default-document-id="@(Model.InitialDocumentId?.ToString() ?? "")"
+     data-library-url="/Documents/Library">
     <header class="document-topbar">
         <div class="document-topbar-leading">
-            <a class="button button-secondary document-back" href="/" aria-label="Back to dashboard"><i class="bi bi-arrow-left" aria-hidden="true"></i><span>Dashboard</span></a>
+            <a class="button button-secondary document-back" href="/" aria-label="Back to dashboard"><i class="bi bi-arrow-left" aria-hidden="true"></i><span>Back to Dashboard</span></a>
             <span class="document-brand-mark" aria-hidden="true"><i class="bi bi-journal-bookmark-fill"></i></span>
             <div class="document-title-group">
                 <label class="visually-hidden" for="documentTitle">Document title</label>
-                <input id="documentTitle" class="document-title-input" type="text" maxlength="120" value="Untitled document" aria-label="Document title" />
+                <input id="documentTitle" class="document-title-input" type="text" maxlength="120" value="Loading document…" aria-label="Document title" />
                 <span class="document-save-status" id="documentSaveStatus" role="status" aria-live="polite">Loading documents…</span>
             </div>
         </div>
         <div class="document-topbar-actions">
             <label class="visually-hidden" for="documentPicker">Switch document</label>
-            <select id="documentPicker" class="document-picker" aria-label="Switch document"></select>
+            <select id="documentPicker" class="document-picker" aria-label="Switch document" disabled></select>
             <button class="button button-secondary document-new-button" id="newDocumentButton" type="button"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>New</span></button>
             <button class="button button-secondary" id="saveDocumentButton" type="button"><i class="bi bi-check2" aria-hidden="true"></i><span>Save</span></button>
+            <button class="button button-secondary" id="retryDocumentSaveButton" type="button" hidden><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Retry</span></button>
             <button class="button button-primary" id="downloadDocumentButton" type="button"><i class="bi bi-download" aria-hidden="true"></i><span>Download</span></button>
+            <button class="button button-secondary document-panel-toggle" id="togglePlanningPanel" type="button" aria-controls="documentPlanningPanel" aria-expanded="true"><i class="bi bi-layout-sidebar-inset-reverse" aria-hidden="true"></i><span>Progress &amp; estimate</span></button>
             <div class="document-menu-wrap">
                 <button class="icon-button document-more-button" id="documentMoreButton" type="button" aria-label="More document options" aria-haspopup="true" aria-expanded="false"><i class="bi bi-three-dots-vertical" aria-hidden="true"></i></button>
                 <div class="document-more-menu" id="documentMoreMenu" role="menu" hidden>
                     <button type="button" role="menuitem" data-document-action="download-text"><i class="bi bi-file-earmark-text" aria-hidden="true"></i>Download as text</button>
-                    <button type="button" role="menuitem" data-document-action="delete"><i class="bi bi-trash3" aria-hidden="true"></i>Delete document</button>
+                    <button type="button" role="menuitem" data-document-action="delete"><i class="bi bi-trash3" aria-hidden="true"></i>Delete standalone document</button>
                 </div>
             </div>
         </div>
@@ -38,23 +44,14 @@
             <span class="toolbar-divider" aria-hidden="true"></span>
             <label class="visually-hidden" for="documentStyle">Paragraph style</label>
             <select class="toolbar-select style-select" id="documentStyle" aria-label="Paragraph style">
-                <option value="p">Normal text</option>
-                <option value="title">Title</option>
-                <option value="subtitle">Subtitle</option>
-                <option value="h1">Heading 1</option>
-                <option value="h2">Heading 2</option>
-                <option value="h3">Heading 3</option>
+                <option value="p">Normal text</option><option value="title">Title</option><option value="subtitle">Subtitle</option>
+                <option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
             </select>
             <label class="visually-hidden" for="documentFont">Font family</label>
             <select class="toolbar-select font-select" id="documentFont" aria-label="Font family">
-                <option value="Arial">Arial</option>
-                <option value="DM Sans">DM Sans</option>
-                <option value="Georgia">Georgia</option>
-                <option value="Times New Roman">Times New Roman</option>
-                <option value="Verdana">Verdana</option>
-                <option value="Tahoma">Tahoma</option>
-                <option value="Trebuchet MS">Trebuchet MS</option>
-                <option value="Courier New">Courier New</option>
+                <option value="Arial">Arial</option><option value="DM Sans">DM Sans</option><option value="Georgia">Georgia</option>
+                <option value="Times New Roman">Times New Roman</option><option value="Verdana">Verdana</option><option value="Tahoma">Tahoma</option>
+                <option value="Trebuchet MS">Trebuchet MS</option><option value="Courier New">Courier New</option>
             </select>
             <label class="visually-hidden" for="documentFontSize">Font size</label>
             <select class="toolbar-select size-select" id="documentFontSize" aria-label="Font size">
@@ -71,12 +68,8 @@
                 <button class="toolbar-button" type="button" data-command="strikeThrough" aria-label="Strikethrough" title="Strikethrough"><i class="bi bi-type-strikethrough" aria-hidden="true"></i></button>
             </div>
             <span class="toolbar-divider" aria-hidden="true"></span>
-            <label class="toolbar-color" title="Text colour">
-                <span class="visually-hidden">Text colour</span><i class="bi bi-type" aria-hidden="true"></i><input id="documentTextColor" type="color" value="#202724" aria-label="Text colour" />
-            </label>
-            <label class="toolbar-color highlight-color" title="Text highlight colour">
-                <span class="visually-hidden">Text highlight colour</span><i class="bi bi-highlighter" aria-hidden="true"></i><input id="documentHighlightColor" type="color" value="#fff19c" aria-label="Text highlight colour" />
-            </label>
+            <label class="toolbar-color" title="Text colour"><span class="visually-hidden">Text colour</span><i class="bi bi-type" aria-hidden="true"></i><input id="documentTextColor" type="color" value="#202724" aria-label="Text colour" /></label>
+            <label class="toolbar-color highlight-color" title="Text highlight colour"><span class="visually-hidden">Text highlight colour</span><i class="bi bi-highlighter" aria-hidden="true"></i><input id="documentHighlightColor" type="color" value="#fff19c" aria-label="Text highlight colour" /></label>
             <span class="toolbar-divider" aria-hidden="true"></span>
             <div class="toolbar-group" aria-label="Text alignment">
                 <button class="toolbar-button" type="button" data-command="justifyLeft" aria-label="Align left" title="Align left"><i class="bi bi-text-left" aria-hidden="true"></i></button>
@@ -96,12 +89,46 @@
         </div>
     </section>
 
-    <section class="document-editor-area">
-        <div class="document-page-hint"><i class="bi bi-file-earmark" aria-hidden="true"></i><span>Your document</span><span class="document-autosave-note">Changes save automatically on this device</span></div>
-        <article class="document-paper">
-            <div id="documentEditor" class="document-editor" contenteditable="true" role="textbox" aria-label="Document editor" aria-multiline="true" spellcheck="true"><p><br></p></div>
-        </article>
-    </section>
+    <main class="document-body">
+        <section class="document-editor-area">
+            <div class="document-page-hint"><i class="bi bi-file-earmark" aria-hidden="true"></i><span>Your document</span><span class="document-autosave-note">Changes save automatically to SQLite</span></div>
+            <article class="document-paper">
+                <div id="documentEditor" class="document-editor" contenteditable="true" role="textbox" aria-label="Document editor" aria-multiline="true" spellcheck="true"><p><br></p></div>
+            </article>
+        </section>
+
+        <aside class="document-planning-panel" id="documentPlanningPanel" aria-label="Assessment progress and time estimate" hidden>
+            <button class="planning-collapse" id="collapsePlanningPanel" type="button" aria-expanded="true"><span><i class="bi bi-chevron-right" aria-hidden="true"></i>Assessment progress &amp; estimate</span><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+            <div class="planning-panel-content">
+                <p class="section-kicker">LINKED ASSESSMENT</p>
+                <h2 id="documentAssessmentName">Assessment</h2>
+                <p class="planning-module" id="documentModule"></p>
+                <dl class="planning-details">
+                    <div><dt>Deadline</dt><dd id="documentDeadline">—</dd></div>
+                    <div><dt>Days remaining</dt><dd id="documentDaysRemaining">—</dd></div>
+                    <div><dt>Target words</dt><dd id="documentTargetWords">—</dd></div>
+                    <div><dt>Current words</dt><dd id="documentCurrentWords">0</dd></div>
+                    <div><dt>Remaining words</dt><dd id="documentRemainingWords">—</dd></div>
+                    <div><dt>Complete</dt><dd id="documentProgressPercent">—</dd></div>
+                </dl>
+                <div class="planning-progress" role="progressbar" aria-label="Assessment word-count progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="documentProgressBar"></span></div>
+                <label class="field-label" for="writingSpeed">Writing speed (words per hour)</label>
+                <input class="form-input estimator-input" id="writingSpeed" type="number" min="1" max="10000" step="1" value="300" />
+                <label class="field-label" for="proofreadingPercent">Proofreading allowance (%)</label>
+                <input class="form-input estimator-input" id="proofreadingPercent" type="number" min="0" max="100" step="1" value="15" />
+                <label class="field-label" for="availableHoursPerDay">Focused study hours available per day</label>
+                <input class="form-input estimator-input" id="availableHoursPerDay" type="number" min="1" max="24" step="1" value="2" />
+                <p id="estimateValidation" class="field-validation" role="alert"></p>
+                <dl class="estimate-results">
+                    <div><dt>Writing time</dt><dd id="estimatedWritingTime">—</dd></div>
+                    <div><dt>Proofreading time</dt><dd id="estimatedProofreadingTime">—</dd></div>
+                    <div class="estimate-total"><dt>Total remaining time</dt><dd id="estimatedTotalTime">—</dd></div>
+                </dl>
+                <p class="estimate-assumption">Estimates use remaining words ÷ writing speed, plus proofreading as a percentage of writing time. Deadline feasibility assumes your focused hours are available each calendar day; research, breaks and changes in pace are not included. This is a planning estimate, not a guarantee.</p>
+                <p id="deadlineWarning" class="deadline-warning" role="status" aria-live="polite" data-state="neutral"></p>
+            </div>
+        </aside>
+    </main>
 
     <footer class="document-statusbar" aria-label="Document information">
         <span><i class="bi bi-file-text" aria-hidden="true"></i> <strong id="documentWordCount">0</strong> words</span>
@@ -109,9 +136,11 @@
         <span><strong id="documentCharacterCountNoSpaces">0</strong> characters (no spaces)</span>
         <span><strong id="documentParagraphCount">0</strong> paragraphs</span>
         <span><i class="bi bi-clock" aria-hidden="true"></i> <strong id="documentReadingTime">0 min</strong> read</span>
+        <span id="statusbarAssessmentProgress" hidden><strong id="statusbarProgressPercent">0%</strong> assessment complete</span>
     </footer>
 </div>
 
+<form id="documentSecurity" hidden>@Html.AntiForgeryToken()</form>
 <section class="visually-hidden" aria-live="polite" id="documentAnnouncement"></section>
 
 @section Scripts {

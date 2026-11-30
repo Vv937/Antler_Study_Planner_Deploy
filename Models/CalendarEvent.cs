@@ -5,6 +5,7 @@ namespace WebApplication1.Models;
 public sealed class CalendarEvent
 {
     public int Id { get; set; }
+    public string? OwnerId { get; set; }
 
     [Required, StringLength(120, MinimumLength = 1)]
     public string Title { get; set; } = "";

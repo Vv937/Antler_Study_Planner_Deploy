@@ -11,7 +11,7 @@ public sealed class DashboardViewModel
     public int? EditAssessmentId { get; init; }
 }
 
-public sealed class AssessmentFormModel : IValidatableObject
+public sealed class AssessmentFormModel
 {
     public int? Id { get; set; }
 
@@ -26,23 +26,13 @@ public sealed class AssessmentFormModel : IValidatableObject
     [Required, DataType(DataType.Date)]
     public DateOnly? Deadline { get; set; }
 
-    [Range(1, 1_000_000)]
+    [Range(0, 1_000_000)]
     [Display(Name = "Target word count")]
     public int TargetWordCount { get; set; } = 1000;
-
-    [Range(0, 1_000_000)]
-    [Display(Name = "Current word count")]
-    public int CurrentWordCount { get; set; }
 
     [Required, RegularExpression("Low|Medium|High", ErrorMessage = "Choose Low, Medium, or High priority.")]
     public string Priority { get; set; } = "Medium";
 
     [Required, RegularExpression("In progress|Completed", ErrorMessage = "Choose In progress or Completed status.")]
     public string Status { get; set; } = "In progress";
-
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (TargetWordCount > 0 && CurrentWordCount > TargetWordCount)
-            yield return new ValidationResult("Current word count cannot exceed the target.", [nameof(CurrentWordCount)]);
-    }
 }

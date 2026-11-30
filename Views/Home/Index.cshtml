@@ -2,6 +2,10 @@
 @model DashboardViewModel
 @{
     ViewData["Title"] = "Dashboard";
+    var displayName = User.FindFirst("display_name")?.Value ?? User.Identity?.Name ?? "Student";
+    var firstName = displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Student";
+    var profileInitials = string.Concat(displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Take(2).Select(part => char.ToUpperInvariant(part[0])));
     var assessmentJson = JsonSerializer.Serialize(Model.Assessments.Select(item => new {
         id = item.Id, title = item.Title, module = item.ModuleName,
         deadline = item.Deadline.ToString("yyyy-MM-dd"), targetWords = item.TargetWordCount,
@@ -20,28 +24,20 @@
             <p class="nav-heading">Workspace</p>
             <nav class="side-nav" aria-label="Workspace">
                 <a class="nav-item is-active" asp-controller="Home" asp-action="Index" aria-current="page"><i class="bi bi-grid-1x2-fill" aria-hidden="true"></i><span>Dashboard</span></a>
-                <button class="nav-item" type="button" disabled title="Available in a future stage"><i class="bi bi-collection" aria-hidden="true"></i><span>My Modules</span></button>
-                <a class="nav-item" href="#assessments"><i class="bi bi-journal-check" aria-hidden="true"></i><span>Assessments</span></a>
-                <button class="nav-item" type="button" disabled title="Available in a future stage"><i class="bi bi-calendar2-week" aria-hidden="true"></i><span>Study Planner</span></button>
+                <a class="nav-item" href="/#assessments"><i class="bi bi-journal-check" aria-hidden="true"></i><span>Assessments</span></a>
                 <a class="nav-item" asp-controller="Calendar" asp-action="Index"><i class="bi bi-calendar3" aria-hidden="true"></i><span>Calendar</span></a>
-            </nav>
-
-            <p class="nav-heading nav-heading-tools">Tools</p>
-            <nav class="side-nav" aria-label="Study tools">
                 <a class="nav-item" asp-controller="Documents" asp-action="Index"><i class="bi bi-file-earmark-richtext" aria-hidden="true"></i><span>Document Workspace</span><span class="nav-badge">New</span></a>
-                <button class="nav-item" type="button" disabled title="Available in a future stage"><i class="bi bi-stars" aria-hidden="true"></i><span>AI Study Assistant</span></button>
-                <button class="nav-item" type="button" disabled title="Available in a future stage"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i><span>Progress &amp; Analytics</span></button>
+                <a class="nav-item" asp-controller="Home" asp-action="Assistant"><i class="bi bi-stars" aria-hidden="true"></i><span>AI Study Assistant</span></a>
             </nav>
         </div>
 
         <div class="sidebar-bottom">
             <button class="utility-link" id="settingsButton" type="button"><i class="bi bi-gear" aria-hidden="true"></i><span>Settings</span></button>
             <button class="utility-link" id="helpButton" type="button"><i class="bi bi-question-circle" aria-hidden="true"></i><span>Help &amp; support</span></button>
-            <div class="profile-card">
-                <span class="avatar avatar-sidebar" aria-hidden="true">AM</span>
-                <span class="profile-copy"><strong>Alex Morgan</strong><small>Demo profile</small></span>
-                <button class="icon-button profile-more" id="profileButton" type="button" aria-label="Profile options" title="Profile options"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
-            </div>
+            <a class="profile-card" href="/Account/Manage" aria-label="Manage account for @displayName">
+                <span class="avatar avatar-sidebar" aria-hidden="true">@profileInitials</span>
+                <span class="profile-copy"><strong>@displayName</strong><small>Manage account</small></span>
+            </a>
         </div>
     </aside>
 
@@ -69,7 +65,7 @@
                     <option>Summer 2027</option>
                 </select>
                 <button class="icon-button notification-button" id="notificationButton" type="button" aria-label="Notifications"><i class="bi bi-bell" aria-hidden="true"></i><span class="notification-dot" aria-hidden="true"></span></button>
-                <button class="topbar-avatar" id="topProfileButton" type="button" aria-label="Open Alex Morgan's demo profile"><span class="avatar">AM</span><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+                <a class="topbar-avatar" href="/Account/Manage" aria-label="Manage account for @displayName"><span class="avatar">@profileInitials</span><i class="bi bi-chevron-down" aria-hidden="true"></i></a>
             </div>
         </header>
 
@@ -77,7 +73,7 @@
             <section class="welcome-row" aria-labelledby="welcomeTitle" data-flash-message="@Model.FlashMessage">
                 <div>
                     <p class="eyebrow" id="currentDate">MONDAY, OCTOBER 26</p>
-                    <h1 id="welcomeTitle">Good morning, Alex <span aria-hidden="true">✦</span></h1>
+                    <h1 id="welcomeTitle">Good morning, @firstName <span aria-hidden="true">✦</span></h1>
                     <p class="welcome-subtitle">A little progress today goes a long way. Here's your study overview.</p>
                 </div>
                 <div class="welcome-actions">
@@ -142,9 +138,9 @@
                 <section class="assistant-card" aria-labelledby="assistantHeading">
                     <div class="assistant-orbit" aria-hidden="true"><i class="bi bi-stars"></i></div>
                     <div class="assistant-content">
-                        <span class="assistant-tag"><span class="mini-dot"></span> DEMO PREVIEW</span>
+                        <span class="assistant-tag"><span class="mini-dot"></span> LOCAL AI</span>
                         <h2 id="assistantHeading">A study buddy, right on time.</h2>
-                        <p>Ask for a little direction. This preview uses your sample study plan, not a connected AI model.</p>
+                        <p>Ask Antler about your real assessment deadlines and workload. Inference stays in your browser.</p>
                         <form class="assistant-form" id="assistantForm">
                             <label class="visually-hidden" for="assistantInput">Ask the demo study assistant</label>
                             <input id="assistantInput" type="text" maxlength="240" placeholder="What should I focus on today?" autocomplete="off" />
@@ -201,8 +197,7 @@
             <div><label class="field-label" for="createAssessmentPriority">Priority</label><select class="form-input" id="createAssessmentPriority" name="AssessmentForm.Priority"><option selected="@(Model.AssessmentForm.Priority == "Low")">Low</option><option selected="@(Model.AssessmentForm.Priority == "Medium")">Medium</option><option selected="@(Model.AssessmentForm.Priority == "High")">High</option></select><span asp-validation-for="AssessmentForm.Priority" class="field-validation"></span></div>
         </div>
         <div class="form-row">
-            <div><label class="field-label" for="createAssessmentTarget">Target word count</label><input class="form-input" id="createAssessmentTarget" name="AssessmentForm.TargetWordCount" type="number" min="1" max="1000000" value="@Model.AssessmentForm.TargetWordCount" required /><span asp-validation-for="AssessmentForm.TargetWordCount" class="field-validation"></span></div>
-            <div><label class="field-label" for="createAssessmentCurrent">Current word count</label><input class="form-input" id="createAssessmentCurrent" name="AssessmentForm.CurrentWordCount" type="number" min="0" max="1000000" value="@Model.AssessmentForm.CurrentWordCount" required /><span asp-validation-for="AssessmentForm.CurrentWordCount" class="field-validation"></span></div>
+            <div><label class="field-label" for="createAssessmentTarget">Target word count</label><input class="form-input" id="createAssessmentTarget" name="AssessmentForm.TargetWordCount" type="number" min="0" max="1000000" value="@Model.AssessmentForm.TargetWordCount" required /><span asp-validation-for="AssessmentForm.TargetWordCount" class="field-validation"></span></div>
         </div>
         <label class="field-label" for="createAssessmentStatus">Status</label>
         <select class="form-input" id="createAssessmentStatus" name="AssessmentForm.Status"><option selected="@(Model.AssessmentForm.Status == "In progress")">In progress</option><option selected="@(Model.AssessmentForm.Status == "Completed")">Completed</option></select>
@@ -220,7 +215,7 @@
         <label asp-for="AssessmentForm.Title" class="field-label"></label><input asp-for="AssessmentForm.Title" class="form-input" maxlength="120" required /><span asp-validation-for="AssessmentForm.Title" class="field-validation"></span>
         <label asp-for="AssessmentForm.ModuleName" class="field-label"></label><input asp-for="AssessmentForm.ModuleName" class="form-input" maxlength="100" required /><span asp-validation-for="AssessmentForm.ModuleName" class="field-validation"></span>
         <div class="form-row"><div><label asp-for="AssessmentForm.Deadline" class="field-label"></label><input asp-for="AssessmentForm.Deadline" class="form-input" type="date" required /><span asp-validation-for="AssessmentForm.Deadline" class="field-validation"></span></div><div><label asp-for="AssessmentForm.Priority" class="field-label"></label><select asp-for="AssessmentForm.Priority" class="form-input"><option>Low</option><option>Medium</option><option>High</option></select><span asp-validation-for="AssessmentForm.Priority" class="field-validation"></span></div></div>
-        <div class="form-row"><div><label asp-for="AssessmentForm.TargetWordCount" class="field-label"></label><input asp-for="AssessmentForm.TargetWordCount" class="form-input" min="1" max="1000000" required /><span asp-validation-for="AssessmentForm.TargetWordCount" class="field-validation"></span></div><div><label asp-for="AssessmentForm.CurrentWordCount" class="field-label"></label><input asp-for="AssessmentForm.CurrentWordCount" class="form-input" min="0" max="1000000" required /><span asp-validation-for="AssessmentForm.CurrentWordCount" class="field-validation"></span></div></div>
+        <div class="form-row"><div><label asp-for="AssessmentForm.TargetWordCount" class="field-label"></label><input asp-for="AssessmentForm.TargetWordCount" class="form-input" min="0" max="1000000" required /><span asp-validation-for="AssessmentForm.TargetWordCount" class="field-validation"></span></div></div>
         <label asp-for="AssessmentForm.Status" class="field-label"></label><select asp-for="AssessmentForm.Status" class="form-input"><option>In progress</option><option>Completed</option></select><span asp-validation-for="AssessmentForm.Status" class="field-validation"></span>
         <div class="dialog-actions"><button class="button button-secondary" id="cancelAssessmentDialog" type="button">Cancel</button><button class="button button-primary" id="saveAssessmentButton" type="submit">Save assessment</button></div>
     </form>

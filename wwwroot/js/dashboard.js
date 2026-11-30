@@ -102,7 +102,8 @@ function renderDeadlines() {
     const isCompleted = item.status === "Completed";
     const urgency = isCompleted ? "Completed" : remaining < 0 ? `Overdue · ${Math.abs(remaining)} days` : remaining === 0 ? "Due today" : remaining === 1 ? "1 day left" : `${remaining} days left`;
     const urgencyClass = !isCompleted && remaining < 0 ? "overdue" : !isCompleted && remaining <= 2 ? "urgent" : "";
-    const progress = Math.max(0, Math.min(100, Math.round((Number(item.currentWords) / Math.max(1, Number(item.targetWords))) * 100)));
+    const target = Number(item.targetWords);
+    const progress = target > 0 ? Math.max(0, Math.min(100, Math.round((Number(item.currentWords) / target) * 100))) : 0;
     const token = document.querySelector('#assessmentForm input[name="__RequestVerificationToken"]')?.value || "";
     return `<article class="deadline-item">
       <div class="deadline-date"><strong>${escapeHtml(date.day)}</strong><span>${escapeHtml(date.month)}</span></div>
@@ -163,24 +164,6 @@ function addTask(form) {
   showToast(saved ? "Task added to today's study plan." : "Task added for this session, but browser storage is unavailable.");
 }
 
-function getDemoReply(message) {
-  const normalized = message.toLowerCase();
-  const pendingTasks = dashboardData.tasks.filter(task => task.date === getLocalDateString() && !task.completed);
-  const nextAssessment = dashboardData.assessments
-    .filter(item => item.status !== "Completed")
-    .sort((left, right) => left.deadline.localeCompare(right.deadline))[0];
-
-  if (/(focus|today|start)/.test(normalized)) {
-    if (pendingTasks.length) return `Demo suggestion: start with “${pendingTasks[0].title}” (${formatDuration(pendingTasks[0].duration)}). It's marked ${pendingTasks[0].priority} priority in your sample plan.`;
-    return "Demo suggestion: your sample plan is clear for today. Add one focused task to get started.";
-  }
-  if (/(deadline|assignment|break down|finish)/.test(normalized) && nextAssessment) {
-    const remaining = daysUntil(nextAssessment.deadline);
-    return `Demo suggestion: “${nextAssessment.title}” is next, due in ${Math.max(0, remaining)} days. Try splitting it into research, a first draft, and one editing session.`;
-  }
-  return "Demo reply: choose one small, specific task and give it a focused 25-minute start. This preview uses simple local rules, not an AI service.";
-}
-
 export function showToast(message) {
   const toast = document.querySelector("#toastMessage");
   toast.textContent = message;
@@ -222,7 +205,6 @@ export function initDashboard() {
     assessmentForm.querySelector('[name="AssessmentForm.ModuleName"]').value = assessment?.module ?? "";
     assessmentForm.querySelector('[name="AssessmentForm.Deadline"]').value = assessment?.deadline ?? "";
     assessmentForm.querySelector('[name="AssessmentForm.TargetWordCount"]').value = assessment?.targetWords ?? 1000;
-    assessmentForm.querySelector('[name="AssessmentForm.CurrentWordCount"]').value = assessment?.currentWords ?? 0;
     assessmentForm.querySelector('[name="AssessmentForm.Priority"]').value = assessment?.priority ?? "Medium";
     assessmentForm.querySelector('[name="AssessmentForm.Status"]').value = assessment?.status ?? "In progress";
     assessmentForm.querySelector(".validation-summary")?.replaceChildren();
@@ -262,10 +244,12 @@ export function initDashboard() {
       input.focus();
       return;
     }
-    const response = document.querySelector("#assistantResponse");
-    response.textContent = getDemoReply(prompt);
-    response.hidden = false;
-    input.value = "";
+    try {
+      window.sessionStorage.setItem("antler-ai-question", prompt);
+    } catch {
+      // The dashboard still redirects; session storage is only an optional handoff.
+    }
+    window.location.assign("/Home/Assistant");
   });
   document.querySelectorAll("[data-prompt]").forEach(button => button.addEventListener("click", () => {
     const input = document.querySelector("#assistantInput");
@@ -289,10 +273,11 @@ export function initDashboard() {
   } else {
     assessmentList.innerHTML = dashboardData.assessments.map(item => {
       const remaining = daysUntil(item.deadline);
-      const progress = Math.max(0, Math.min(100, Math.round((Number(item.currentWords) / Math.max(1, Number(item.targetWords))) * 100)));
+      const target = Number(item.targetWords);
+      const progress = target > 0 ? Math.max(0, Math.min(100, Math.round((Number(item.currentWords) / target) * 100))) : 0;
       const urgency = item.status === "Completed" ? "Completed" : remaining < 0 ? `Overdue by ${Math.abs(remaining)} days` : remaining === 0 ? "Due today" : `${remaining} days remaining`;
       const urgencyClass = item.status !== "Completed" && remaining < 0 ? "overdue" : "";
-      return `<article class="assessment-card"><div class="assessment-card-main"><div class="assessment-card-title"><h3>${escapeHtml(item.title)}</h3><span class="deadline-status ${urgencyClass}">${escapeHtml(urgency)}</span></div><p>${escapeHtml(item.module)} · ${escapeHtml(item.priority)} priority · ${escapeHtml(item.status)}</p><p>${Number(item.currentWords).toLocaleString()} of ${Number(item.targetWords).toLocaleString()} words</p><div class="deadline-progress" role="progressbar" aria-label="${escapeHtml(item.title)} word count progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div></div><div class="assessment-card-actions"><a class="button button-primary" href="/Documents"><i class="bi bi-file-earmark-richtext" aria-hidden="true"></i>Open workspace</a><a class="button button-secondary" href="/Assessments/Workspace/${Number(item.id)}">Assignment draft</a><button class="button button-secondary assessment-edit" type="button" data-assessment="${escapeHtml(JSON.stringify(item))}">Edit</button><form class="assessment-delete-form" action="/Assessments/Delete" method="post"><input type="hidden" name="__RequestVerificationToken" value="${escapeHtml(document.querySelector('#assessmentForm input[name="__RequestVerificationToken"]')?.value || "")}"><input type="hidden" name="id" value="${Number(item.id)}"><button class="button button-secondary delete-button" type="submit">Delete</button></form></div></article>`;
+      return `<article class="assessment-card"><div class="assessment-card-main"><div class="assessment-card-title"><h3>${escapeHtml(item.title)}</h3><span class="deadline-status ${urgencyClass}">${escapeHtml(urgency)}</span></div><p>${escapeHtml(item.module)} · ${escapeHtml(item.priority)} priority · ${escapeHtml(item.status)}</p><p>${Number(item.currentWords).toLocaleString()} / ${Number(item.targetWords).toLocaleString()} words</p><div class="deadline-progress" role="progressbar" aria-label="${escapeHtml(item.title)} word count progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div></div><div class="assessment-card-actions"><a class="button button-primary" href="/Documents?assessmentId=${Number(item.id)}"><i class="bi bi-file-earmark-richtext" aria-hidden="true"></i>Open Workspace</a><button class="button button-secondary assessment-edit" type="button" data-assessment="${escapeHtml(JSON.stringify(item))}">Edit</button><form class="assessment-delete-form" action="/Assessments/Delete" method="post"><input type="hidden" name="__RequestVerificationToken" value="${escapeHtml(document.querySelector('#assessmentForm input[name="__RequestVerificationToken"]')?.value || "")}"><input type="hidden" name="id" value="${Number(item.id)}"><button class="button button-secondary delete-button" type="submit">Delete</button></form></div></article>`;
     }).join("");
   }
   const requestedEditId = Number(document.querySelector("#dashboardRoot").dataset.editAssessmentId);

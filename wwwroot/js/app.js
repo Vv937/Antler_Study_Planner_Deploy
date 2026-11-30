@@ -15,28 +15,42 @@ function initNavigation() {
   const closeMenu = () => {
     sidebar.classList.remove("is-open");
     backdrop.classList.remove("is-visible");
-    menuButton.setAttribute("aria-expanded", "false");
+    menuButton?.setAttribute("aria-expanded", "false");
+  };
+  const navLinks = [...sidebar.querySelectorAll(".side-nav .nav-item[href]")];
+  const updateActiveLink = () => {
+    navLinks.forEach(link => {
+      const target = new URL(link.href, window.location.href);
+      const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
+      const targetPath = target.pathname.replace(/\/+$/, "") || "/";
+      const isActive = targetPath === currentPath
+        && (target.hash ? target.hash === window.location.hash : !window.location.hash);
+      link.classList.toggle("is-active", isActive);
+      if (isActive) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
   };
 
-  menuButton.addEventListener("click", () => {
+  menuButton?.addEventListener("click", () => {
     const isOpen = sidebar.classList.toggle("is-open");
-    backdrop.classList.toggle("is-visible", isOpen);
+    backdrop?.classList.toggle("is-visible", isOpen);
     menuButton.setAttribute("aria-expanded", String(isOpen));
   });
-  backdrop.addEventListener("click", closeMenu);
+  backdrop?.addEventListener("click", closeMenu);
+  navLinks.forEach(link => link.addEventListener("click", closeMenu));
+  window.addEventListener("hashchange", updateActiveLink);
+  updateActiveLink();
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeMenu();
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
-      document.querySelector("#globalSearch").focus();
+      document.querySelector("#globalSearch")?.focus();
     }
   });
 
-  document.querySelector("#settingsButton").addEventListener("click", () => showToast("Profile and study preferences are planned for a later stage."));
-  document.querySelector("#helpButton").addEventListener("click", () => showToast("This is a local demo workspace. Help content will be added in a later stage."));
-  document.querySelector("#profileButton").addEventListener("click", () => showToast("Alex Morgan is a fictional demo profile. Authentication is not connected."));
-  document.querySelector("#topProfileButton").addEventListener("click", () => showToast("Alex Morgan is a fictional demo profile. Authentication is not connected."));
-  document.querySelector("#notificationButton").addEventListener("click", () => showToast("You're all caught up. Notifications are part of a future stage."));
+  document.querySelector("#settingsButton")?.addEventListener("click", () => showToast("Profile and study preferences are planned for a later stage."));
+  document.querySelector("#helpButton")?.addEventListener("click", () => showToast("This is a local demo workspace. Help content will be added in a later stage."));
+  document.querySelector("#notificationButton")?.addEventListener("click", () => showToast("You're all caught up. Notifications are part of a future stage."));
 }
 
 function initSearch() {
