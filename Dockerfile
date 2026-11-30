@@ -18,7 +18,6 @@ WORKDIR /app
 ENV ASPNETCORE_ENVIRONMENT=Production \
     PORT=10000 \
     DOTNET_RUNNING_IN_CONTAINER=true
-RUN mkdir -p /var/data && chown "$APP_UID:$APP_UID" /var/data
 COPY --from=publish --chown=$APP_UID:$APP_UID /app/publish ./
 USER $APP_UID
 EXPOSE 10000

@@ -3,14 +3,17 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.WebUtilities;
+using Npgsql;
 using WebApplication1.Data;
 using Xunit;
 
@@ -21,23 +24,17 @@ public sealed class AuthenticationIsolationTests
     [Fact]
     public async Task Accounts_are_isolated_and_authentication_survives_restart()
     {
-        var testDirectory = Path.Combine(Path.GetTempPath(), $"antler-test-isolation-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(testDirectory);
-        var databasePath = Path.Combine(testDirectory, "studyflow.db");
+        await using var database = await TestDatabase.CreateAsync();
 
-        try
-        {
-            await CreateLegacyDatabaseAsync(databasePath);
             var aliceCookies = new CookieContainer();
             int aliceAssessmentId;
             int aliceDocumentId;
             int aliceEventId;
 
-            using (var app = new AntlerFactory(testDirectory))
+            using (var app = new AntlerFactory(database))
             using (var alice = CreateClient(app, aliceCookies))
             {
                 await RegisterAsync(alice, "alice@example.test", "Alice Student");
-                await AssertLegacyRecordsRemainUnownedAsync(databasePath);
                 await LogoutAsync(alice);
                 await LoginAsync(alice, "alice@example.test");
 
@@ -49,16 +46,15 @@ public sealed class AuthenticationIsolationTests
                 aiContext.EnsureSuccessStatusCode();
                 var aliceContext = await aiContext.Content.ReadAsStringAsync();
                 Assert.Contains("Alice assessment", aliceContext);
-                Assert.DoesNotContain("Legacy assessment", aliceContext);
 
-                using var restartedApp = new AntlerFactory(testDirectory);
+                using var restartedApp = new AntlerFactory(database);
                 using var restartedAlice = CreateClient(restartedApp, aliceCookies);
                 using var dashboard = await restartedAlice.GetAsync("/");
                 Assert.Equal(HttpStatusCode.OK, dashboard.StatusCode);
                 Assert.Contains("Alice Student", await dashboard.Content.ReadAsStringAsync());
             }
 
-            using (var app = new AntlerFactory(testDirectory))
+            using (var app = new AntlerFactory(database))
             using (var alice = CreateClient(app, aliceCookies))
             {
                 await LogoutAsync(alice);
@@ -77,7 +73,6 @@ public sealed class AuthenticationIsolationTests
                 var library = await libraryResponse.Content.ReadAsStringAsync();
                 Assert.Contains("Bob document", library);
                 Assert.DoesNotContain("Alice document", library);
-                Assert.DoesNotContain("Legacy assessment", library);
 
                 using var eventsResponse = await bob.GetAsync("/Calendar/Events");
                 eventsResponse.EnsureSuccessStatusCode();
@@ -90,7 +85,6 @@ public sealed class AuthenticationIsolationTests
                 var bobContext = await aiResponse.Content.ReadAsStringAsync();
                 Assert.Contains("Bob assessment", bobContext);
                 Assert.DoesNotContain("Alice assessment", bobContext);
-                Assert.DoesNotContain("Legacy assessment", bobContext);
 
                 using var documentWorkspace = await bob.GetAsync("/Documents");
                 var antiforgeryToken = ExtractAntiforgeryToken(await documentWorkspace.Content.ReadAsStringAsync());
@@ -154,13 +148,6 @@ public sealed class AuthenticationIsolationTests
                 Assert.Equal(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
                 Assert.False(string.IsNullOrWhiteSpace(csrfToken));
             }
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(testDirectory))
-                Directory.Delete(testDirectory, recursive: true);
-        }
     }
 
     [Fact]
@@ -173,18 +160,33 @@ public sealed class AuthenticationIsolationTests
             using var response = await client.GetAsync("/healthz");
         });
 
-        Assert.Contains("Testing requires", exception.ToString());
+        Assert.Contains("ConnectionStrings:Studyflow", exception.ToString());
+    }
+
+    [Fact]
+    public async Task Production_startup_creates_schema_in_the_isolated_postgres_database()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        using var app = new AntlerFactory(database, environment: "Production");
+        using var client = app.CreateClient();
+
+        using var response = await client.GetAsync("/healthz");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        await using var scope = app.Services.CreateAsyncScope();
+        var authDb = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        Assert.Single(await authDb.Database.GetAppliedMigrationsAsync());
+        Assert.True(await authDb.Database.CanConnectAsync());
+        var studyDb = scope.ServiceProvider.GetRequiredService<StudyflowDbContext>();
+        Assert.True(await studyDb.Database.CanConnectAsync());
     }
 
     [Fact]
     public async Task Google_sign_in_creates_one_account_and_logout_clears_the_session()
     {
-        var testDirectory = Path.Combine(Path.GetTempPath(), $"antler-test-google-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(testDirectory);
-
-        try
+        await using var database = await TestDatabase.CreateAsync();
         {
-            using var app = new AntlerFactory(testDirectory, configureGoogle: true);
+            using var app = new AntlerFactory(database, configureGoogle: true);
             using var client = CreateClient(app, new CookieContainer());
 
             var firstChallenge = await BeginGoogleLoginAsync(client);
@@ -226,23 +228,14 @@ public sealed class AuthenticationIsolationTests
             Assert.Equal(1, await finalAuthDb.Users.CountAsync());
             Assert.Equal(1, await finalAuthDb.UserLogins.CountAsync());
         }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(testDirectory))
-                Directory.Delete(testDirectory, recursive: true);
-        }
     }
 
     [Fact]
     public async Task Google_sign_in_does_not_link_an_existing_local_account_by_email()
     {
-        var testDirectory = Path.Combine(Path.GetTempPath(), $"antler-test-google-link-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(testDirectory);
-
-        try
+        await using var database = await TestDatabase.CreateAsync();
         {
-            using var app = new AntlerFactory(testDirectory, configureGoogle: true);
+            using var app = new AntlerFactory(database, configureGoogle: true);
             using var client = CreateClient(app, new CookieContainer());
             await RegisterAsync(client, "google.student@example.test", "Existing Student");
             await LogoutAsync(client);
@@ -260,24 +253,15 @@ public sealed class AuthenticationIsolationTests
             Assert.Equal(1, await authDb.Users.CountAsync());
             Assert.Empty(await authDb.UserLogins.ToListAsync());
         }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(testDirectory))
-                Directory.Delete(testDirectory, recursive: true);
-        }
     }
 
     [Fact]
     public async Task Google_sign_in_rejects_an_unverified_email()
     {
-        var testDirectory = Path.Combine(Path.GetTempPath(), $"antler-test-google-unverified-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(testDirectory);
-
-        try
+        await using var database = await TestDatabase.CreateAsync();
         {
             using var app = new AntlerFactory(
-                testDirectory, configureGoogle: true, googleEmailVerified: false);
+                database, configureGoogle: true, googleEmailVerified: false);
             using var client = CreateClient(app, new CookieContainer());
 
             var challenge = await BeginGoogleLoginAsync(client);
@@ -288,23 +272,14 @@ public sealed class AuthenticationIsolationTests
             var authDb = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
             Assert.Empty(await authDb.Users.ToListAsync());
         }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(testDirectory))
-                Directory.Delete(testDirectory, recursive: true);
-        }
     }
 
     [Fact]
     public async Task Google_provider_failure_returns_a_generic_login_error()
     {
-        var testDirectory = Path.Combine(Path.GetTempPath(), $"antler-test-google-failure-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(testDirectory);
-
-        try
+        await using var database = await TestDatabase.CreateAsync();
         {
-            using var app = new AntlerFactory(testDirectory, configureGoogle: true);
+            using var app = new AntlerFactory(database, configureGoogle: true);
             using var client = CreateClient(app, new CookieContainer());
 
             var challenge = await BeginGoogleLoginAsync(client);
@@ -321,12 +296,6 @@ public sealed class AuthenticationIsolationTests
             Assert.Contains("Google sign-in was cancelled or could not be completed", content);
             Assert.DoesNotContain("invalid_grant", content);
             Assert.DoesNotContain("test-google-secret", content);
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(testDirectory))
-                Directory.Delete(testDirectory, recursive: true);
         }
     }
 
@@ -500,87 +469,104 @@ public sealed class AuthenticationIsolationTests
         return applicationResponse;
     }
 
-    private static async Task CreateLegacyDatabaseAsync(string databasePath)
-    {
-        await using var connection = new SqliteConnection($"Data Source={databasePath}");
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE "Assessments" (
-                "Id" INTEGER NOT NULL CONSTRAINT "PK_Assessments" PRIMARY KEY AUTOINCREMENT,
-                "Title" TEXT NOT NULL,
-                "ModuleName" TEXT NOT NULL,
-                "Deadline" TEXT NOT NULL,
-                "TargetWordCount" INTEGER NOT NULL,
-                "CurrentWordCount" INTEGER NOT NULL,
-                "Priority" TEXT NOT NULL,
-                "Status" TEXT NOT NULL
-            );
-            INSERT INTO "Assessments"
-                ("Id", "Title", "ModuleName", "Deadline", "TargetWordCount", "CurrentWordCount", "Priority", "Status")
-            VALUES (40, 'Legacy assessment', 'Legacy module', '2027-02-01', 900, 321, 'Medium', 'In progress');
-            CREATE TABLE "StudyDocuments" (
-                "Id" INTEGER NOT NULL CONSTRAINT "PK_StudyDocuments" PRIMARY KEY AUTOINCREMENT,
-                "ClientId" TEXT NULL,
-                "AssessmentId" INTEGER NULL,
-                "Title" TEXT NOT NULL,
-                "Content" TEXT NOT NULL,
-                "PlainText" TEXT NOT NULL,
-                "WordCount" INTEGER NOT NULL,
-                "Revision" INTEGER NOT NULL,
-                "WritingSpeedWordsPerHour" INTEGER NOT NULL,
-                "ProofreadingPercent" INTEGER NOT NULL,
-                "AvailableHoursPerDay" INTEGER NOT NULL,
-                "UpdatedAt" TEXT NOT NULL,
-                CONSTRAINT "FK_StudyDocuments_Assessments_AssessmentId"
-                    FOREIGN KEY ("AssessmentId") REFERENCES "Assessments" ("Id") ON DELETE CASCADE
-            );
-            CREATE UNIQUE INDEX "IX_StudyDocuments_AssessmentId"
-                ON "StudyDocuments" ("AssessmentId") WHERE "AssessmentId" IS NOT NULL;
-            CREATE UNIQUE INDEX "IX_StudyDocuments_ClientId"
-                ON "StudyDocuments" ("ClientId") WHERE "ClientId" IS NOT NULL;
-            INSERT INTO "StudyDocuments"
-                ("Id", "ClientId", "AssessmentId", "Title", "Content", "PlainText", "WordCount", "Revision",
-                 "WritingSpeedWordsPerHour", "ProofreadingPercent", "AvailableHoursPerDay", "UpdatedAt")
-            VALUES (80, 'legacy-document', 40, 'Legacy document', '<p>Preserved legacy draft</p>',
-                'Preserved legacy draft', 3, 5, 300, 15, 2, '2026-11-29T10:00:00+00:00');
-            """;
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private static async Task AssertLegacyRecordsRemainUnownedAsync(string databasePath)
-    {
-        await using var connection = new SqliteConnection($"Data Source={databasePath}");
-        await connection.OpenAsync();
-        await using var assessmentCommand = connection.CreateCommand();
-        assessmentCommand.CommandText =
-            """SELECT "Title", "CurrentWordCount", "OwnerId" FROM "Assessments" WHERE "Id" = 40""";
-        await using var assessment = await assessmentCommand.ExecuteReaderAsync();
-        Assert.True(await assessment.ReadAsync());
-        Assert.Equal("Legacy assessment", assessment.GetString(0));
-        Assert.Equal(321, assessment.GetInt32(1));
-        Assert.True(assessment.IsDBNull(2));
-        await assessment.DisposeAsync();
-
-        await using var documentCommand = connection.CreateCommand();
-        documentCommand.CommandText =
-            """SELECT "Title", "Content", "Revision", "OwnerId" FROM "StudyDocuments" WHERE "Id" = 80""";
-        await using var document = await documentCommand.ExecuteReaderAsync();
-        Assert.True(await document.ReadAsync());
-        Assert.Equal("Legacy document", document.GetString(0));
-        Assert.Equal("<p>Preserved legacy draft</p>", document.GetString(1));
-        Assert.Equal(5, document.GetInt32(2));
-        Assert.True(document.IsDBNull(3));
-    }
-
     private sealed record GoogleChallenge(Uri CallbackUri, string State);
+
+    private sealed class TestDatabase : IAsyncDisposable
+    {
+        private readonly string adminConnectionString;
+
+        private TestDatabase(
+            string adminConnectionString,
+            string schema,
+            string connectionString,
+            string certificateBase64,
+            string certificatePassword)
+        {
+            this.adminConnectionString = adminConnectionString;
+            Schema = schema;
+            ConnectionString = connectionString;
+            CertificateBase64 = certificateBase64;
+            CertificatePassword = certificatePassword;
+        }
+
+        public string Schema { get; }
+        public string ConnectionString { get; }
+        public string CertificateBase64 { get; }
+        public string CertificatePassword { get; }
+
+        public static async Task<TestDatabase> CreateAsync()
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddUserSecrets<Program>(optional: true)
+                .AddEnvironmentVariables()
+                .Build();
+            var configuredConnection = configuration.GetConnectionString("AntlerTest");
+            if (string.IsNullOrWhiteSpace(configuredConnection))
+            {
+                throw new InvalidOperationException(
+                    "PostgreSQL integration tests require ConnectionStrings:AntlerTest in user-secrets, "
+                    + "pointing to the dedicated antler_test database.");
+            }
+
+            var adminBuilder = new NpgsqlConnectionStringBuilder(configuredConnection);
+            if (!string.Equals(adminBuilder.Database, "antler_test", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "Integration tests only run against a PostgreSQL database named antler_test.");
+            adminBuilder.Pooling = false;
+            adminBuilder.SearchPath = "public";
+
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=Antler Integration Test",
+                rsa,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddMinutes(-5),
+                DateTimeOffset.UtcNow.AddDays(1));
+            var certificatePassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            var certificateBase64 = Convert.ToBase64String(
+                certificate.Export(X509ContentType.Pfx, certificatePassword));
+
+            var schema = $"antler_test_{Guid.NewGuid():N}";
+            await using (var connection = new NpgsqlConnection(adminBuilder.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = $"CREATE SCHEMA \"{schema}\"";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var testBuilder = new NpgsqlConnectionStringBuilder(adminBuilder.ConnectionString)
+            {
+                SearchPath = schema,
+                Pooling = false
+            };
+            return new TestDatabase(
+                adminBuilder.ConnectionString,
+                schema,
+                testBuilder.ConnectionString,
+                certificateBase64,
+                certificatePassword);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await using var connection = new NpgsqlConnection(adminConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"DROP SCHEMA \"{Schema}\" CASCADE";
+            await command.ExecuteNonQueryAsync();
+        }
+    }
 
     private sealed class AntlerFactory : WebApplicationFactory<Program>
     {
         private static readonly string[] ConfigurationEnvironmentKeys =
         [
             "ConnectionStrings__Studyflow",
-            "DataProtection__KeyPath",
+            "DataProtection__CertificateBase64",
+            "DataProtection__CertificatePassword",
             "Authentication__Google__ClientId",
             "Authentication__Google__ClientSecret"
         ];
@@ -588,18 +574,22 @@ public sealed class AuthenticationIsolationTests
         private readonly Dictionary<string, string?> previousEnvironmentValues;
 
         public AntlerFactory(
-            string? testDirectory,
+            TestDatabase? database,
             bool configureGoogle = false,
-            bool googleEmailVerified = true)
+            bool googleEmailVerified = true,
+            string environment = "Testing")
         {
             previousEnvironmentValues = ConfigurationEnvironmentKeys.ToDictionary(
                 key => key, Environment.GetEnvironmentVariable);
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__Studyflow",
-                testDirectory is null ? null : $"Data Source={Path.Combine(testDirectory, "studyflow.db")}");
+                database?.ConnectionString);
             Environment.SetEnvironmentVariable(
-                "DataProtection__KeyPath",
-                testDirectory is null ? null : Path.Combine(testDirectory, "keys"));
+                "DataProtection__CertificateBase64",
+                database?.CertificateBase64);
+            Environment.SetEnvironmentVariable(
+                "DataProtection__CertificatePassword",
+                database?.CertificatePassword);
             Environment.SetEnvironmentVariable(
                 "Authentication__Google__ClientId",
                 configureGoogle ? "test-google-client" : null);
@@ -609,14 +599,16 @@ public sealed class AuthenticationIsolationTests
 
             this.configureGoogle = configureGoogle;
             this.googleEmailVerified = googleEmailVerified;
+            this.environment = environment;
         }
 
         private readonly bool configureGoogle;
         private readonly bool googleEmailVerified;
+        private readonly string environment;
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Testing");
+            builder.UseEnvironment(environment);
             if (configureGoogle)
             {
                 builder.ConfigureTestServices(services =>
