@@ -24,7 +24,7 @@
             <button class="button button-secondary" id="saveDocumentButton" type="button"><i class="bi bi-check2" aria-hidden="true"></i><span>Save</span></button>
             <button class="button button-secondary" id="retryDocumentSaveButton" type="button" hidden><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Retry</span></button>
             <button class="button button-primary" id="downloadDocumentButton" type="button"><i class="bi bi-download" aria-hidden="true"></i><span>Download</span></button>
-            <button class="button button-secondary document-panel-toggle" id="togglePlanningPanel" type="button" aria-controls="documentPlanningPanel" aria-expanded="true"><i class="bi bi-layout-sidebar-inset-reverse" aria-hidden="true"></i><span>Progress &amp; estimate</span></button>
+            <button class="button button-secondary document-panel-toggle" id="togglePlanningPanel" type="button" aria-label="Progress and estimate" aria-controls="documentPlanningPanel" aria-expanded="false" disabled><i class="bi bi-layout-sidebar-inset-reverse" aria-hidden="true"></i><span>Progress &amp; estimate</span></button>
             <div class="document-menu-wrap">
                 <button class="icon-button document-more-button" id="documentMoreButton" type="button" aria-label="More document options" aria-haspopup="true" aria-expanded="false"><i class="bi bi-three-dots-vertical" aria-hidden="true"></i></button>
                 <div class="document-more-menu" id="documentMoreMenu" role="menu" hidden>
@@ -98,8 +98,12 @@
         </section>
 
         <aside class="document-planning-panel" id="documentPlanningPanel" aria-label="Assessment progress and time estimate" hidden>
-            <button class="planning-collapse" id="collapsePlanningPanel" type="button" aria-expanded="true"><span><i class="bi bi-chevron-right" aria-hidden="true"></i>Assessment progress &amp; estimate</span><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
-            <div class="planning-panel-content">
+            <button class="planning-collapse" id="collapsePlanningPanel" type="button" aria-label="Close progress and estimate"><span><i class="bi bi-chevron-right" aria-hidden="true"></i>Assessment progress &amp; estimate</span><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            <div class="planning-panel-content" id="standalonePlanning" hidden>
+                <p class="estimate-assumption">To track progress and estimate writing time, choose Open Workspace on an assessment with a target word count.</p>
+                <a class="text-button" href="/#assessments">View assessments</a>
+            </div>
+            <div class="planning-panel-content" id="assessmentPlanning" hidden>
                 <p class="section-kicker">LINKED ASSESSMENT</p>
                 <h2 id="documentAssessmentName">Assessment</h2>
                 <p class="planning-module" id="documentModule"></p>

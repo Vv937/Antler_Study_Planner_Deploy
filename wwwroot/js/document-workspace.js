@@ -1,4 +1,4 @@
-import { calculateProgress, calculateWritingEstimate, daysUntilDeadline, formatHours } from "./writing-workspace.js";
+import { calculateProgress, calculateWritingEstimate, daysUntilDeadline, formatHours, validateWritingSettings } from "./writing-workspace.js";
 
 const storageKey = "studyflow.documents.v1";
 const recoveryKey = "studyflow.document-recovery.v1";
@@ -151,6 +151,12 @@ function initDocumentWorkspace() {
   const menuButton = document.querySelector("#documentMoreButton");
   const moreMenu = document.querySelector("#documentMoreMenu");
   const announcement = document.querySelector("#documentAnnouncement");
+  const documentBody = document.querySelector(".document-body");
+  const planningPanel = document.querySelector("#documentPlanningPanel");
+  const planningToggle = document.querySelector("#togglePlanningPanel");
+  const collapsePlanning = document.querySelector("#collapsePlanningPanel");
+  const assessmentPlanning = document.querySelector("#assessmentPlanning");
+  const standalonePlanning = document.querySelector("#standalonePlanning");
   const token = document.querySelector('#documentSecurity input[name="__RequestVerificationToken"]')?.value;
   let state = { version: 2, activeId: null, documents: [] };
   let savedSelection = null;
@@ -162,6 +168,16 @@ function initDocumentWorkspace() {
     proofreadingPercent: document.querySelector("#proofreadingPercent"),
     availableHoursPerDay: document.querySelector("#availableHoursPerDay")
   };
+
+  function readWritingSettings() {
+    return Object.fromEntries(Object.entries(settingsInputs).map(([key, input]) => [key, input.valueAsNumber]));
+  }
+
+  function setPlanningOpen(open) {
+    planningPanel.hidden = !open;
+    documentBody.classList.toggle("has-planning", open);
+    planningToggle.setAttribute("aria-expanded", String(open));
+  }
 
   function currentDocument() {
     return state.documents.find(document => document.id === state.activeId) ?? null;
@@ -294,13 +310,7 @@ function initDocumentWorkspace() {
   }
 
   function updatePlanning(metrics) {
-    const activeDocument = currentDocument();
-    const assessment = activeDocument?.assessment;
-    const panel = document.querySelector("#documentPlanningPanel");
-    const statusbar = document.querySelector("#statusbarAssessmentProgress");
-    panel.hidden = !assessment;
-    document.querySelector(".document-body").classList.toggle("has-planning", Boolean(assessment));
-    statusbar.hidden = !assessment;
+    const assessment = currentDocument()?.assessment;
     if (!assessment) return;
 
     const target = Number(assessment.targetWords);
@@ -325,28 +335,24 @@ function initDocumentWorkspace() {
 
     const estimate = calculateWritingEstimate({
       remainingWords: hasTarget ? progress.remainingWords : 0,
-      writingSpeedWordsPerHour: settingsInputs.writingSpeedWordsPerHour.value,
-      proofreadingPercent: settingsInputs.proofreadingPercent.value,
-      availableHoursPerDay: settingsInputs.availableHoursPerDay.value,
+      ...readWritingSettings(),
       daysUntilDeadline: days === null ? null : days < 0 ? days : days + 1
     });
     const validation = document.querySelector("#estimateValidation");
     const warning = document.querySelector("#deadlineWarning");
     warning.dataset.state = "neutral";
+    validation.textContent = estimate.valid ? "" : estimate.message;
     if (!hasTarget) {
-      validation.textContent = "";
       document.querySelector("#estimatedWritingTime").textContent = "—";
       document.querySelector("#estimatedProofreadingTime").textContent = "—";
       document.querySelector("#estimatedTotalTime").textContent = "—";
       warning.textContent = "Set a target word count in assessment details to estimate remaining work.";
     } else if (!estimate.valid) {
-      validation.textContent = estimate.message;
       document.querySelector("#estimatedWritingTime").textContent = "—";
       document.querySelector("#estimatedProofreadingTime").textContent = "—";
       document.querySelector("#estimatedTotalTime").textContent = "—";
       warning.textContent = "";
     } else {
-      validation.textContent = "";
       document.querySelector("#estimatedWritingTime").textContent = formatHours(estimate.writingHours);
       document.querySelector("#estimatedProofreadingTime").textContent = formatHours(estimate.proofreadingHours);
       document.querySelector("#estimatedTotalTime").textContent = formatHours(estimate.totalHours);
@@ -370,6 +376,12 @@ function initDocumentWorkspace() {
     settingsInputs.writingSpeedWordsPerHour.value = activeDocument.writingSpeedWordsPerHour ?? 300;
     settingsInputs.proofreadingPercent.value = activeDocument.proofreadingPercent ?? 15;
     settingsInputs.availableHoursPerDay.value = activeDocument.availableHoursPerDay ?? 2;
+    const hasAssessment = Boolean(activeDocument.assessment);
+    assessmentPlanning.hidden = !hasAssessment;
+    standalonePlanning.hidden = hasAssessment;
+    document.querySelector("#statusbarAssessmentProgress").hidden = !hasAssessment;
+    planningToggle.disabled = false;
+    setPlanningOpen(hasAssessment);
     moreMenu.querySelector('[data-document-action="delete"]').hidden = activeDocument.assessmentId !== null;
     activeDocument.savedSnapshot ??= snapshot(activeDocument);
     updatePicker();
@@ -384,9 +396,6 @@ function initDocumentWorkspace() {
     if (activeDocument) {
       activeDocument.title = titleInput.value.trim().slice(0, 120) || "Untitled document";
       activeDocument.content = sanitizeHtml(editor.innerHTML);
-      activeDocument.writingSpeedWordsPerHour = Number(settingsInputs.writingSpeedWordsPerHour.value);
-      activeDocument.proofreadingPercent = Number(settingsInputs.proofreadingPercent.value);
-      activeDocument.availableHoursPerDay = Number(settingsInputs.availableHoursPerDay.value);
       updatePicker();
       preserveRecovery(activeDocument);
     }
@@ -774,17 +783,22 @@ function initDocumentWorkspace() {
   document.querySelector("#downloadDocumentButton").addEventListener("click", async () => {
     if (await saveBeforeSwitch()) downloadDocument("html");
   });
-  Object.values(settingsInputs).forEach(input => input.addEventListener("input", markDirty));
-  const planningPanel = document.querySelector("#documentPlanningPanel");
-  const planningToggle = document.querySelector("#togglePlanningPanel");
-  const collapsePlanning = document.querySelector("#collapsePlanningPanel");
-  function setPlanningCollapsed(collapsed) {
-    planningPanel.classList.toggle("is-collapsed", collapsed);
-    planningToggle.setAttribute("aria-expanded", String(!collapsed));
-    collapsePlanning.setAttribute("aria-expanded", String(!collapsed));
-  }
-  planningToggle.addEventListener("click", () => setPlanningCollapsed(!planningPanel.classList.contains("is-collapsed")));
-  collapsePlanning.addEventListener("click", () => setPlanningCollapsed(!planningPanel.classList.contains("is-collapsed")));
+  Object.values(settingsInputs).forEach(input => input.addEventListener("input", () => {
+    const activeDocument = currentDocument();
+    if (!activeDocument) return;
+    const settings = readWritingSettings();
+    if (validateWritingSettings(settings)) {
+      updateMetrics();
+      return;
+    }
+    Object.assign(activeDocument, settings);
+    markDirty();
+  }));
+  planningToggle.addEventListener("click", () => setPlanningOpen(planningPanel.hidden));
+  collapsePlanning.addEventListener("click", () => {
+    setPlanningOpen(false);
+    planningToggle.focus();
+  });
 
   document.querySelectorAll(".toolbar-button[data-command]").forEach(button => {
     button.addEventListener("mousedown", event => event.preventDefault());
